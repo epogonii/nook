@@ -55,7 +55,10 @@ export const MenuSettings = GObject.registerClass({
         return this._values.get(key) ?? null;
     }
 
+    // Not while the extension is away: nothing would take it, and it would look present again.
     set_value(key, value) {
+        if (!this.present)
+            return false;
         if (this._values.get(key)?.equal(value))
             return true;
         this._values.set(key, value);
@@ -104,7 +107,8 @@ export const MenuSettings = GObject.registerClass({
         return this.set_value(key, new GLib.Variant('as', value));
     }
 
-    // As Gio.Settings.bind() with the default flags, for boolean, int and uint keys.
+    // As Gio.Settings.bind() with the default flags, for boolean, int and uint keys. Returns the
+    // handler to disconnect: the object's destroy never comes while this handler holds it.
     bind(key, object, property, _flags = Gio.SettingsBindFlags.DEFAULT) {
         const type = () => this.get_value(key)?.get_type_string();
         const read = () => {
@@ -125,8 +129,7 @@ export const MenuSettings = GObject.registerClass({
                 object[property] = value;
         };
         pull();
-        const handler = this.connect(`changed::${key}`, pull);
-        const notify = object.connect(`notify::${property}`, () => {
+        object.connect(`notify::${property}`, () => {
             const value = object[property];
             switch (type()) {
             case 'b':
@@ -140,9 +143,6 @@ export const MenuSettings = GObject.registerClass({
                 break;
             }
         });
-        object.connect('destroy', () => {
-            this.disconnect(handler);
-            object.disconnect(notify);
-        });
+        return this.connect(`changed::${key}`, pull);
     }
 });

@@ -19,6 +19,8 @@ const PLATFORM = 'receiver-0';
 const SENDER = 'sender-nook';
 
 const PING_EVERY = 5;
+// A pong answers every ping; two missed and the speaker is gone.
+const SILENT_LIMIT = 12;
 const ANSWER_TIMEOUT = 5000;
 
 const encoder = new TextEncoder();
@@ -160,7 +162,13 @@ export class CastDevice {
         this._transport = null;
         this._writing = Promise.resolve();
         this._ping = 0;
+        this._heard = 0;
         this._mediaAt = 0;
+    }
+
+    // No connection up or on its way: what receiver and media hold may be stale.
+    get closed() {
+        return this._opening === null;
     }
 
     _open() {
@@ -187,10 +195,19 @@ export class CastDevice {
                 connection.close_async(GLib.PRIORITY_DEFAULT, null, null);
                 throw new CastError('the connection was closed');
             }
+            // The timeout is for connecting: idle, a speaker only answers the pings.
+            connection.get_socket().set_timeout(0);
             this._connection = connection;
+            this._heard = GLib.get_monotonic_time();
             this._listen(cancellable);
             this._send(PLATFORM, CONNECTION, {type: 'CONNECT'});
             this._ping = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, PING_EVERY, () => {
+                if (GLib.get_monotonic_time() - this._heard > SILENT_LIMIT * 1000000) {
+                    console.debug(`nook: cast ${this.ip}: no pong`);
+                    this._ping = 0;
+                    this.close();
+                    return GLib.SOURCE_REMOVE;
+                }
                 this._send(PLATFORM, HEARTBEAT, {type: 'PING'});
                 return GLib.SOURCE_CONTINUE;
             });
@@ -209,7 +226,9 @@ export class CastDevice {
                 const length = new DataView(head.buffer).getUint32(0);
                 if (length > MAX_MESSAGE)
                     throw new CastError(`a message of ${length} bytes`);
-                this._receive(decode(await readBytes(input, length, cancellable)));
+                const message = decode(await readBytes(input, length, cancellable));
+                this._heard = GLib.get_monotonic_time();
+                this._receive(message);
             }
         } catch (e) {
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))

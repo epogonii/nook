@@ -282,8 +282,8 @@ export class AirPlayRemote {
 
     async start() {
         const control = await Control.open(this._host);
+        this._hold(control.socket);
         this._control = control;
-        this._sockets.push(control.socket);
         control.socket.onClose = this._closed(control.socket.onClose);
         this._verified = await pairVerify(control.exchange('/pair-verify'), this._credentials);
         control.socket.encrypt(this._keys('Control-Salt', 'Control-Write-Encryption-Key'),
@@ -367,10 +367,20 @@ export class AirPlayRemote {
         };
     }
 
+    // A socket that connects after close() is closed at once, and start() goes no further:
+    // no feedback timer, no channel left open.
+    _hold(socket) {
+        this._sockets.push(socket);
+        if (this.closed) {
+            socket.close();
+            throw new TvError('Closed', 'closed');
+        }
+    }
+
     // The Apple TV sends requests here; each only wants a 200.
     async _openEvents(port) {
         const socket = await Socket.open(this._host, port);
-        this._sockets.push(socket);
+        this._hold(socket);
         socket.encrypt(this._keys('Events-Salt', 'Events-Read-Encryption-Key'),
             this._keys('Events-Salt', 'Events-Write-Encryption-Key'));
         let buffer = new Uint8Array(0);
@@ -392,7 +402,7 @@ export class AirPlayRemote {
 
     async _openData(port, seed) {
         const socket = await Socket.open(this._host, port);
-        this._sockets.push(socket);
+        this._hold(socket);
         this._data = socket;
         socket.encrypt(this._keys(`DataStream-Salt${seed}`, 'DataStream-Output-Encryption-Key'),
             this._keys(`DataStream-Salt${seed}`, 'DataStream-Input-Encryption-Key'));

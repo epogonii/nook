@@ -21,8 +21,9 @@ const GROUP = 'Google Cast Group';
 const sessionless = state => Boolean(state?.app) && !state.media;
 const playing = state => state?.media?.state === 'PLAYING' || sessionless(state);
 
+// A group is read once, then only listened to: a dropped link leaves its last state behind.
 function groupMedia(group) {
-    const state = group?.cast.state();
+    const state = group && !group.cast.closed ? group.cast.state() : null;
     return state?.app ? state.media : null;
 }
 
@@ -85,9 +86,16 @@ export class CastHome {
         link.group = null;
     }
 
-    // Dynamic groups ("Google home mini 2 + 1") are never saved, so look for them.
+    // Dynamic groups ("Google home mini 2 + 1") are never saved and come and go, so look
+    // for them each time.
     async _leader(device, rests) {
-        this._finding ??= discover(2000).catch(() => []);
+        if (!this._finding) {
+            const finding = this._finding = discover(2000).catch(() => []);
+            finding.then(() => {
+                if (this._finding === finding)
+                    this._finding = null;
+            });
+        }
         const found = await this._finding;
         if (rests !== this._rests)
             return null;
@@ -99,15 +107,18 @@ export class CastHome {
         return groups.find((g, i) => members[i].includes(id) && groupMedia(g)) ?? null;
     }
 
+    // Kept while its link holds and its leader stays; the leader can change.
     _group(speaker) {
         let group = this._groups.get(speaker.id);
-        if (group)
+        if (group && !group.cast.closed && group.speaker.ip === speaker.ip && group.speaker.port === speaker.port)
             return group;
+        group?.cast.close();
         const cast = new CastDevice(speaker.ip, speaker.port);
         group = {speaker, cast};
         group.members = cast.status().then(() => cast.members()).catch(e => {
             if (!(e instanceof CastError) && !(e instanceof GLib.Error))
                 throw e;
+            cast.close();
             return [];
         });
         cast.onChange = () => {

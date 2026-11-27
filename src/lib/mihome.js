@@ -184,16 +184,19 @@ export class DeviceError extends XiaomiError {
     }
 }
 
-// Module-level so pacing survives the new MiHome made after a screen lock.
+// Module-level so pacing survives a new MiHome; a new login (its own deviceId) starts
+// clean, not in the backoff the expired one ran into.
 const pacing = new Map();
 
 export function clearPacing() {
     pacing.clear();
 }
 
-function pacingFor(userId) {
-    if (!pacing.has(userId)) {
-        pacing.set(userId, {
+function pacingFor({userId, deviceId}) {
+    const key = String(userId);
+    if (!pacing.has(key) || pacing.get(key).login !== deviceId) {
+        pacing.set(key, {
+            login: deviceId,
             nextFullRead: 0,
             nextPartialRead: 0,
             nextDiscover: 0,
@@ -206,7 +209,7 @@ function pacingFor(userId) {
             lights: new Map(),
         });
     }
-    return pacing.get(userId);
+    return pacing.get(key);
 }
 
 export class MiHome {
@@ -215,7 +218,7 @@ export class MiHome {
         this._session = new Soup.Session({timeout: 20});
         this._cancellable = new Gio.Cancellable();
         this._kept = new Map();
-        this._pace = pacingFor(String(cloud.credentials.userId));
+        this._pace = pacingFor(cloud.credentials);
         this._busy = false;
         this._waiting = [];
         this._discovering = false;
@@ -647,13 +650,25 @@ export class MiHome {
         }, {extra: device.listed === false});
     }
 
+    // miIO through the cloud: an error code in its answer is the device's word (offline,
+    // timed out), not the cloud's, so it holds no other request back.
+    async _miio(device, method, params) {
+        try {
+            return await this._cloud.call(device.server, `/home/rpc/${device.did}`, {method, params});
+        } catch (e) {
+            if (!(e instanceof XiaomiError) || e.code >= 400)
+                throw e;
+            throw new DeviceError(e.message, e.code);
+        }
+    }
+
     async _readRgb(device, siid, values) {
         let rgb;
         try {
-            [rgb] = await this._cloud.call(device.server, `/home/rpc/${device.did}`, {method: 'get_rgb', params: []}) ?? [];
+            [rgb] = await this._miio(device, 'get_rgb', []) ?? [];
         } catch (e) {
             // The cloud's word about the device (offline, timed out) only leaves it unknown.
-            if (!(e instanceof XiaomiError) || e.code >= 400)
+            if (!(e instanceof DeviceError))
                 throw e;
             console.debug(`nook: ${device.name}: get_rgb: ${e.message}`);
             return;
@@ -674,8 +689,7 @@ export class MiHome {
                 light.brightness = Math.min(100, Math.max(1, Math.round(value)));
             else
                 light.color = value & 0xffffff || 0xffffff;
-            const [answer] = await this._cloud.call(device.server, `/home/rpc/${device.did}`,
-                {method: 'set_rgb', params: [light.brightness * 2 ** 24 + light.color]}) ?? [];
+            const [answer] = await this._miio(device, 'set_rgb', [light.brightness * 2 ** 24 + light.color]) ?? [];
             if (answer !== 'ok')
                 throw new DeviceError(`${device.name} did not take it`);
             this._pace.lights.set(device.did, light);
@@ -822,7 +836,7 @@ export class MiHome {
 
     rpc(device, method, params = []) {
         return this._guarded(async () => {
-            const answer = await this._cloud.call(device.server, `/home/rpc/${device.did}`, {method, params});
+            const answer = await this._miio(device, method, params);
             return answer ?? null;
         });
     }

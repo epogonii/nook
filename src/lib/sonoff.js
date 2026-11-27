@@ -79,6 +79,7 @@ export class SonoffHome {
         this._session = new Soup.Session({timeout: 5});
         this._cancellable = new Gio.Cancellable();
         this._channels = new Map();
+        this._writes = new Map();
         this.devices = switches.flatMap(unit => channels(unit).map(({did, name, outlet}) => {
             const device = {
                 did,
@@ -130,8 +131,13 @@ export class SonoffHome {
 
     async _read(unit) {
         const devices = this.devices.filter(d => this._channels.get(d.did).unit === unit);
+        // A switch set while this read was out keeps what it was set to.
+        const writes = this._writes.get(unit.id) ?? 0;
+        const written = () => (this._writes.get(unit.id) ?? 0) !== writes;
         try {
             const info = await this._post(unit, 'info', {});
+            if (written())
+                return;
             for (const device of devices) {
                 const {outlet} = this._channels.get(device.did);
                 const state = outlet === null ? info.switch
@@ -147,6 +153,8 @@ export class SonoffHome {
         } catch (e) {
             if (!(e instanceof SonoffError) && !(e instanceof GLib.Error))
                 throw e;
+            if (written())
+                return;
             for (const device of devices)
                 device.online = false;
         }
@@ -168,6 +176,7 @@ export class SonoffHome {
             await this._post(unit, 'switch', {switch: value});
         else
             await this._post(unit, 'switches', {switches: [{switch: value, outlet}]});
+        this._writes.set(unit.id, (this._writes.get(unit.id) ?? 0) + 1);
         device.online = true;
         device.values = [on];
     }

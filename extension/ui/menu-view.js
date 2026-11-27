@@ -496,7 +496,8 @@ export class MenuView {
         for (const [name, items] of groups) {
             const [box] = module(items);
             box.insert_child_at_index(this._groupTitle(name, box), 0);
-            const members = items.filter(([, extra]) => !extra).map(([device]) => device.did);
+            // Extra tiles count too: in a pane they can be all a group shows.
+            const members = items.map(([device]) => device.did);
             box._delegate = this._drop.group(name, members, box);
             this._body.add_child(box);
         }

@@ -10,6 +10,8 @@ const GROUP = '224.0.0.50';
 const PORT = 9898;
 const WHOIS_PORT = 4321;
 const READ_TIMEOUT = 2000;
+// The models gateways announce themselves with, as PyXiaomiGateway lists them.
+const GATEWAYS = ['gateway', 'gateway.v3', 'acpartner.v3'];
 
 const decoder = new TextDecoder();
 
@@ -127,7 +129,7 @@ export class Listener {
             if (!message?.sid)
                 continue;
             this._heard = true;
-            if (message.model === 'gateway') {
+            if (GATEWAYS.includes(message.model)) {
                 this._gateways.add(from.get_address().to_string());
                 continue;
             }

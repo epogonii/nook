@@ -144,10 +144,17 @@ class EwelinkGroup extends FoldGroup {
     }
 
     async _logIn() {
-        const app = await Ewelink.savedApp();
-        if (!app)
-            return;
+        // Taken before the keyring answers: a second click must not start a second login.
         const cancellable = this._cancellable = new Gio.Cancellable();
+        let app = null;
+        try {
+            app = await Ewelink.savedApp();
+        } finally {
+            if (!app || cancellable.is_cancelled())
+                this._cancellable = null;
+        }
+        if (this._cancellable !== cancellable)
+            return;
         this._button.label = _('Cancel');
         this._button.css_classes = [];
         this._row.subtitle = _('Finish signing in in the browser.');

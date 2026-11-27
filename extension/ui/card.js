@@ -66,7 +66,8 @@ export class Card {
 
     _refreshCard() {
         const device = this._card;
-        if (!device || !this._menu.isOpen || this._cardReading || this._pressed ||
+        // Not under key focus either: the re-read rebuilds the card around it.
+        if (!device || !this._menu.isOpen || this._cardReading || this._pressed || this._focusPath() ||
             device.primary.kind === 'camera' || device.listed === false)
             return;
         const now = Date.now();
@@ -160,7 +161,8 @@ export class Card {
 
         device.values = device.primary.props.map((p, i) => values.get(`${p.siid}/${p.piid}`) ?? device.values?.[i] ?? null);
         device.extra = {...device.extra};
-        for (const extra of home.extras.filter(e => e.did === device.did)) {
+        // Mi Home scenes mirror no extras.
+        for (const extra of (home.extras ?? []).filter(e => e.did === device.did)) {
             const key = `${extra.siid}/${extra.piid}`;
             if (values.has(key))
                 device.extra[key] = values.get(key);
@@ -262,6 +264,57 @@ export class Card {
             await this._openCard(device);
     }
 
+    // A control held down or dragged: a rebuild would drop it. What it does next reads
+    // the card again.
+    _held() {
+        if (this._drags?.size > 0)
+            return true;
+        const pressed = actor => (actor instanceof St.Button && actor.pressed) || actor.get_children().some(pressed);
+        return pressed(this._body);
+    }
+
+    // Held for _held() from drag-begin to drag-end.
+    _trackDrags(slider) {
+        slider.connect('drag-begin', () => {
+            (this._drags ??= new Set()).add(slider);
+        });
+        for (const signal of ['drag-end', 'destroy']) {
+            slider.connect(signal, () => {
+                this._drags?.delete(slider);
+            });
+        }
+    }
+
+    // Key focus in the body as child indices, to give it back after a rebuild.
+    _focusPath() {
+        const focus = global.stage.get_key_focus();
+        if (!focus || focus === this._body || !this._body.contains(focus))
+            return null;
+        const path = [];
+        for (let actor = focus; actor !== this._body; actor = actor.get_parent())
+            path.unshift(actor.get_parent().get_children().indexOf(actor));
+        return path;
+    }
+
+    _refocus(path) {
+        if (!path)
+            return;
+        let actor = this._body;
+        for (const index of path) {
+            const child = actor.get_child_at_index(index);
+            if (!child?.visible)
+                break;
+            actor = child;
+        }
+        if (actor.can_focus && actor.mapped) {
+            actor.grab_key_focus();
+            return;
+        }
+        // A different shape now: the first control around where it was.
+        while (!actor.navigate_focus?.(null, St.DirectionType.TAB_FORWARD, false) && actor !== this._body)
+            actor = actor.get_parent();
+    }
+
     // Tile: {title, glyph, text, on, value, choices, range: {prop, value, write}, fill,
     // extra, pick}. choices, range and fill open a drawer under the row; others switch.
     _addTileGrid(box, tiles) {
@@ -277,10 +330,10 @@ export class Card {
             this._drawer = null;
             drawer.visible = false;
         };
-        // Remembered so a slider's drawer survives the re-read after each write.
+        // Remembered so an open drawer survives the re-reads; a pick folds it first.
         const unfold = (tile, made, row, animate) => {
             open = made;
-            this._drawer = tile.choices ? null : tile.title;
+            this._drawer = tile.title;
             made.button.add_style_pseudo_class('open');
             drawer.destroy_all_children();
             if (tile.fill) {
@@ -322,6 +375,9 @@ export class Card {
                         checked: value === tile.value,
                     });
                     segment.connect('clicked', () => {
+                        // Folded away, it would take the focus with it.
+                        if (segment.has_key_focus())
+                            made.button.grab_key_focus();
                         fold();
                         tile.pick(value);
                     });
@@ -374,7 +430,7 @@ export class Card {
                     unfold(tile, made, own, true);
             });
             row.add_child(made.button);
-            if (opens && !tile.choices && tile.title === this._drawer)
+            if (opens && tile.title === this._drawer)
                 reopen = () => unfold(tile, made, own, false);
         });
         for (let i = tiles.length % perRow; i > 0 && i < perRow; i++)

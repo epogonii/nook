@@ -30,6 +30,14 @@ function show(parts, item, lit) {
 // focused one keeps the focus.
 const sameKeys = (items, shown) => items.length === shown.length && items.every((item, i) => item.key === shown[i].key);
 
+// Made anew, as in HomePage._render(): a focused one would pass the focus to the first widget
+// left, and the page would scroll up to it.
+function dropFocus(widget) {
+    const root = widget.get_root();
+    if (root?.get_focus()?.is_ancestor(widget))
+        root.set_focus(null);
+}
+
 // Chips in a row that scrolls sideways, above the tiles.
 export const GlanceStrip = GObject.registerClass({
     Signals: {'activate': {param_types: [GObject.TYPE_STRING]}},
@@ -51,6 +59,7 @@ export const GlanceStrip = GObject.registerClass({
 
     set(items) {
         if (!sameKeys(items, this._items)) {
+            dropFocus(this);
             for (let child = this._box.get_first_child(); child; child = this._box.get_first_child())
                 this._box.remove(child);
             this._parts = items.map(item => {
@@ -101,6 +110,7 @@ export const GlanceList = GObject.registerClass({
 
     set(items) {
         if (!sameKeys(items, this._items)) {
+            dropFocus(this);
             for (let row = this.get_first_child(); row; row = this.get_first_child())
                 this.remove(row);
             this._parts = items.map(item => (item.key === 'air' ? this._air() : this._row()));

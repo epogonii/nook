@@ -190,9 +190,9 @@ export default class PhilipsTv {
     }
 
     // Live TV is PlayTV with a channel; PlayTV without one is an HDMI input, which no
-    // call names.
-    async _showing() {
-        if (this._api.version < 5) {
+    // call names. api as status() read it: power() drops this._api between its tries.
+    async _showing(api) {
+        if (api.version < 5) {
             const {id = null} = await this._call('GET', 'sources/current').catch(() => ({}));
             return {source: id, app: null};
         }
@@ -223,7 +223,7 @@ export default class PhilipsTv {
                 volume: Number.isFinite(sound.current) ? sound.current : null,
                 volumeMax: Number.isFinite(sound.max) && sound.max > 0 ? sound.max : null,
                 muted: typeof sound.muted === 'boolean' ? sound.muted : null,
-                ...await this._showing(),
+                ...await this._showing(api),
             };
         } catch (e) {
             if (e instanceof TvError || e instanceof GLib.Error)

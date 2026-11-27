@@ -125,8 +125,9 @@ export class ClimateCard {
     _fillClimateExtras() {
         const c = this._climate;
         const view = climateView(c.device);
-        if (!c.extras || !view?.services)
+        if (!c.extras || !view?.services || this._held())
             return;
+        const focus = this._focusPath();
         c.extras.destroy_all_children();
         this._stageTarget = c.extras;
         try {
@@ -134,6 +135,7 @@ export class ClimateCard {
         } finally {
             this._stageTarget = null;
         }
+        this._refocus(focus);
     }
 
     // Built once, then updated in place so colours transition rather than redraw.
@@ -159,6 +161,9 @@ export class ClimateCard {
             this._fillClimateExtras();
             return;
         }
+        if (this._climate?.device === device && this._held())
+            return;
+        const focus = this._focusPath();
         this._clear();
         const write = changes => this._climateWrite(device, changes).catch(logError);
         const c = {device, shape, tiles: new Map(), choosing: null};
@@ -220,6 +225,7 @@ export class ClimateCard {
         c.slider = new TemperatureSlider(caps.range,
             temperature => this._showTarget(temperature),
             temperature => write({SetTem: temperature}));
+        this._trackDrags(c.slider);
         track.add_child(c.slider);
         const ends = new St.BoxLayout({style_class: 'nook-climate-ends'});
         ends.add_child(new St.Label({text: `${numberFormat.format(min)}°`, x_expand: true}));
@@ -265,6 +271,7 @@ export class ClimateCard {
         this._climate = c;
         this._syncClimateCard();
         this._fillClimateExtras();
+        this._refocus(focus);
     }
 
     _climateTile(title, glyph, choices) {
@@ -326,6 +333,7 @@ export class ClimateCard {
             else
                 tile.button.remove_style_pseudo_class('open');
         }
+        const focus = this._focusPath();
         c.chooser.destroy_all_children();
         c.chooser.visible = c.choosing !== null;
         if (!c.choosing)
@@ -351,6 +359,9 @@ export class ClimateCard {
             // Hide only: the segments are rebuilt on the next sync, not inside their own
             // 'clicked' handler.
             segment.connect('clicked', () => {
+                // Hidden, it would take the focus with it.
+                if (segment.has_key_focus())
+                    tile.button.grab_key_focus();
                 c.choosing = null;
                 c.chooser.visible = false;
                 tile.button.remove_style_pseudo_class('open');
@@ -358,6 +369,7 @@ export class ClimateCard {
             });
             c.chooser.add_child(segment);
         }
+        this._refocus(focus);
     }
 
     // Colour by mode, not a blue-orange blend by target: that went muddy grey mid-range.

@@ -209,15 +209,19 @@ export class SmartLifeCloud {
     async request(method, path, params = null, body = null) {
         if (this.expired)
             throw new SpecError('The Smart Life login has expired', 'expired');
+        let used = this.account.refreshToken;
         try {
             if (Date.now() > this.account.expires - REFRESH_EARLY)
                 await this._refresh();
+            used = this.account.refreshToken;
             return (await this._send(method, path, params, body)).result;
         } catch (e) {
             if (!TOKEN_CODES.includes(e.code))
                 throw this._checked(e);
             try {
-                await this._refresh();
+                // Renewed by another request since: renewing again would retire its new token.
+                if (this.account.refreshToken === used)
+                    await this._refresh();
                 return (await this._send(method, path, params, body)).result;
             } catch (again) {
                 throw this._checked(again, true);

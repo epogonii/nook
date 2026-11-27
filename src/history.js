@@ -2,6 +2,7 @@
 
 import Adw from 'gi://Adw?version=1';
 import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk?version=4.0';
 import {gettext as _} from 'gettext';
 
@@ -187,6 +188,8 @@ export function alertsGroup(device, menu, heard) {
     if (!kind || !menu.present)
         return null;
     const group = new Adw.PreferencesGroup({title: _('Notifications')});
+    // Hidden while the extension is away. A binding, not a handler: the menu outlives the page.
+    menu.bind_property('present', group, 'visible', GObject.BindingFlags.SYNC_CREATE);
     const switchRow = (title, on, flip) => {
         const row = new Adw.SwitchRow({title, active: on});
         row.connect('notify::active', () => flip(row.active));

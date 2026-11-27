@@ -109,7 +109,9 @@ export class MenuRead {
                     this._showNoApp();
                 return;
             }
-            await app.migrate(this._settings);
+            // Not part of Attach: a locked keyring waits on the user. What it brings in
+            // rebuilds the homes, and Reloaded reads them again.
+            app.migrate(this._settings).catch(e => console.debug(`nook: handover: ${e.message}`));
             attached = await app.attach();
         } catch (e) {
             if (!cancellable.is_cancelled())
@@ -316,8 +318,8 @@ export class MenuRead {
                 logError(e);
         }
         if (!this._menu.isOpen) {
-            this._cast?.rest();
-            this._tv?.rest();
+            this._cast?.rest().catch(e => console.debug(`nook: cast: ${e.message}`));
+            this._tv?.rest().catch(e => console.debug(`nook: tv: ${e.message}`));
         }
         if (home !== this._home)
             return;
@@ -431,8 +433,8 @@ export class MenuRead {
 
     // The network changed: the sources that keep a connection open start a new one.
     reconnect() {
-        this._hass?.reconnect();
-        this._hue?.reconnect();
+        this._hass?.reconnect().catch(e => console.debug(`nook: Home Assistant: ${e.message}`));
+        this._hue?.reconnect().catch(e => console.debug(`nook: Hue: ${e.message}`));
         this._lightUpStep();
     }
 
@@ -571,8 +573,16 @@ export class MenuRead {
             set('temperature', Number(data.temperature) / 100);
         if (data.humidity !== undefined)
             set('relative-humidity', Number(data.humidity) / 100);
-        if ((EVENT_KEYS()[deviceType(device)] ?? []).some(([key]) => key === data.status))
-            this._home.noteEvent(device, {key: data.status, time: now});
+        // lastEvent comes back with the Call.
+        if ((EVENT_KEYS()[deviceType(device)] ?? []).some(([key]) => key === data.status)) {
+            this._home.noteEvent(device, {key: data.status, time: now}).then(() => {
+                if (this._gone)
+                    return;
+                for (const tile of this._tiles.filter(t => t.device === device))
+                    tile.sync();
+                this._syncHero(device);
+            }).catch(e => console.debug(`nook: ${device.name}: ${e.message}`));
+        }
         for (const tile of this._tiles)
             tile.sync();
         this._syncHero(device);

@@ -291,7 +291,7 @@ export class SpecHome {
             console.debug(`nook: ${this.label}: ${e.message}`);
             device.online = false;
             // Counted as a read: a card asks for services, then values, and should wait once.
-            this._states.set(device.did, {state: known?.state ?? null, at: Date.now()});
+            this._states.set(device.did, {state: this._stateOf(device), at: Date.now()});
         }
     }
 

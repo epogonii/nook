@@ -44,6 +44,9 @@ export class CameraCard {
         this._setCardMode(true);
         this._title.text = readSetting(this._settings, 'names')[device.did] || device.name;
         this._clear();
+        // Opened again meanwhile: only the latest open draws.
+        const token = this._cardToken = {};
+        const current = () => this._card === device && this._cardToken === token;
 
         const toSettings = [_('Settings…'), () => {
             this._closeMenu();
@@ -56,7 +59,7 @@ export class CameraCard {
             console.debug(`nook: keyring: ${e.message}`);
             account = 'none';
         }
-        if (this._card !== device)
+        if (!current())
             return;
         if (account === 'unknown') {
             this._message(_('Search for cameras again in Settings, under Cameras, so Nook learns how to reach this one.'), toSettings);
@@ -76,11 +79,11 @@ export class CameraCard {
         try {
             controls = await device.source.controls(device);
         } catch (e) {
-            if (this._card === device)
+            if (current())
                 this._message(e.message);
             return;
         }
-        if (this._card !== device) {
+        if (!current()) {
             this._app.release(controls);
             return;
         }
@@ -157,15 +160,17 @@ export class CameraCard {
                 return;
             if (!(e instanceof CameraError) && !(e instanceof GLib.Error))
                 throw e;
-            if (e.code === NO_GSTREAMER) {
+            // feed.js exit codes; a GLib.Error's code belongs to its own domain.
+            const code = e instanceof CameraError ? e.code : null;
+            if (code === NO_GSTREAMER) {
                 Main.notifyError(name, _('GStreamer is needed to show the picture.'));
-            } else if (e.code === NO_PLUGIN) {
+            } else if (code === NO_PLUGIN) {
                 Main.notifyError(name, _('The picture needs a GStreamer plugin that is not installed.'));
-            } else if (e.code === REFUSED) {
+            } else if (code === REFUSED) {
                 device.source.refused(device);
                 if (this._camera === view)
                     view.showRefused();
-            } else if (e.code !== 'no-stream') {
+            } else if (code !== 'no-stream') {
                 // 'no-stream': the camera hasn't said where its stream is yet.
                 Main.notifyError(name, e instanceof CameraError ? _('The camera sent no picture to save.') : e.message);
             }

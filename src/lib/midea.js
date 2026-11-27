@@ -331,6 +331,8 @@ class Link {
     async _handshake() {
         const token = this._secret.token;
         const reply = this.next(m => m.type === 'handshake' || m.type === 'error', 5000);
+        // A failed write leaves the waiter to be rejected by close(), unawaited.
+        reply.catch(() => {});
         await this._write(concat(this._header(token.length, 0x0), Uint8Array.of(0, this._count++), token));
         const answer = await reply;
         if (answer.type !== 'handshake' || answer.data.length !== 64)

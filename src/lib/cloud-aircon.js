@@ -95,6 +95,7 @@ export class CloudAirconHome extends SpecHome {
         this._client = null;
         this._loading = null;
         this._given = null;
+        this._sent = new Map();
         this.onBack = null;
         this._entries = new Map();
         this._layouts = new Map();
@@ -151,7 +152,15 @@ export class CloudAirconHome extends SpecHome {
     // the same one would just be refused again, by the network each time. Errors name
     // the account for the card.
     async _call(task) {
-        const client = await this._account();
+        let client;
+        try {
+            client = await this._account();
+        } catch (e) {
+            // No saved account (the keyring lost it) asks for a login as a refused one does.
+            if (e.code === 'expired')
+                this._expired();
+            throw this._named(e);
+        }
         try {
             const result = await task(client);
             this._back();
@@ -200,6 +209,7 @@ export class CloudAirconHome extends SpecHome {
         let last = null;
         for (const device of devices) {
             const entry = this._entries.get(device.did);
+            const sent = this._sent.get(device.did);
             let state;
             try {
                 state = await this._call(client => client.state(entry));
@@ -212,7 +222,9 @@ export class CloudAirconHome extends SpecHome {
                 last = e;
                 continue;
             }
-            this._keep(device, state, state?.online !== false);
+            // A command that went through meanwhile is newer than this answer.
+            if (this._sent.get(device.did) === sent)
+                this._keep(device, state, state?.online !== false);
         }
         if (failed === devices.length && last)
             throw last;
@@ -220,6 +232,7 @@ export class CloudAirconHome extends SpecHome {
 
     async _send(device, command, state) {
         const reply = await this._call(client => client.command(this._entries.get(device.did), command, state));
+        this._sent.set(device.did, (this._sent.get(device.did) ?? 0) + 1);
         if (this._brand.replies && reply && typeof reply === 'object')
             this._given = {did: device.did, state: {...reply, online: true}};
         return reply;

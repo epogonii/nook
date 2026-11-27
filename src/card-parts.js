@@ -37,19 +37,28 @@ export function roundButton(iconName, label, onClick) {
     return button;
 }
 
+// A write due as a widget goes waits for the main loop: the card it syncs would take apart
+// the box GTK is still unparenting.
+function writeSoon(write, value) {
+    GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+        write(value);
+        return GLib.SOURCE_REMOVE;
+    });
+}
+
 // − value + over min..max; stepOf(v, direction) is how far a press goes. A pending
 // value still goes out when the box leaves the page.
 function stepper(current, [min, max], format, stepOf, write) {
     let wanted = current;
     let written = current;
     let timer = 0;
-    const flush = () => {
+    const flush = (send = write) => {
         if (timer)
             GLib.source_remove(timer);
         timer = 0;
         if (wanted !== written) {
             written = wanted;
-            write(wanted);
+            send(wanted);
         }
     };
     const shown = new Gtk.Label({label: format(current), width_chars: 7, css_classes: ['numeric', 'nook-stepper-value']});
@@ -76,7 +85,7 @@ function stepper(current, [min, max], format, stepOf, write) {
     box.append(minus);
     box.append(shown);
     box.append(plus);
-    box.connect('unrealize', flush);
+    box.connect('unrealize', () => flush(value => writeSoon(write, value)));
     return box;
 }
 
@@ -140,7 +149,7 @@ export function sliderRow(title, prop, value, write, steps = false, lead = null)
             return;
         GLib.source_remove(timer);
         timer = 0;
-        write(snap());
+        writeSoon(write, snap());
     };
     scale.connect('value-changed', () => {
         shown.label = formatValue(prop, snap()) || '–';

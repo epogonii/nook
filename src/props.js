@@ -188,5 +188,7 @@ export const HISTORY_SPAN = 24 * 3600;
 export function historyKeys(device) {
     if (!device.did.startsWith('lumi.'))
         return [];
-    return HISTORY_KEYS().filter(([, prop]) => device.primary.props.some(p => p.name === prop));
+    // The primary keeps two readings: a weather sensor's pressure is past them.
+    return HISTORY_KEYS().filter(([key, prop]) => device.primary.props.some(p => p.name === prop) ||
+        (key === 'pressure' && /^lumi\.weather\./.test(device.model ?? '')));
 }

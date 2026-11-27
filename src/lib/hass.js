@@ -185,27 +185,31 @@ export class HassClient {
         if (this.closed || !this._connection)
             return Promise.reject(new SpecError('Not connected to Home Assistant', 'closed'));
         const id = this._next;
+        // Waits among the calls: a connection that ends fails it at once, not at the timeout.
+        const first = `${id} first`;
+        const waited = () => {
+            const waiter = this._pending.get(first);
+            if (waiter) {
+                this._pending.delete(first);
+                GLib.source_remove(waiter.timer);
+            }
+            return waiter;
+        };
         return new Promise((resolve, reject) => {
-            let timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ANSWER_TIMEOUT, () => {
-                timer = 0;
+            const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ANSWER_TIMEOUT, () => {
+                this._pending.delete(first);
                 this._listeners.delete(id);
                 reject(new SpecError('Home Assistant did not answer', 'timeout'));
                 return GLib.SOURCE_REMOVE;
             });
+            this._pending.set(first, {resolve, reject, timer});
             this._listeners.set(id, event => {
                 onEvent(event);
-                if (timer) {
-                    GLib.source_remove(timer);
-                    timer = 0;
-                    resolve();
-                }
+                waited()?.resolve();
             });
             this.call('subscribe_entities', {entity_ids: ids}).catch(e => {
-                if (timer)
-                    GLib.source_remove(timer);
-                timer = 0;
                 this._listeners.delete(id);
-                reject(e);
+                waited()?.reject(e);
             });
         });
     }

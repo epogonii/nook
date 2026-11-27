@@ -115,6 +115,7 @@ export class BeaconScan {
         if (!adapter || !this._wanted || this._adapter)
             return;
         this._adapter = adapter;
+        const subscriptions = this._subscriptions;
 
         this._subscriptions.push(bus.signal_subscribe(BLUEZ, 'org.freedesktop.DBus.Properties', 'PropertiesChanged',
             null, DEVICE, Gio.DBusSignalFlags.NONE, (_bus, _sender, path, _iface, _signal, params) => {
@@ -134,12 +135,27 @@ export class BeaconScan {
 
         // No UUIDs filter: BlueZ matches advertised service UUIDs, and MiBeacon's
         // appears only in service data.
-        await call(bus, adapter, ADAPTER, 'SetDiscoveryFilter', new GLib.Variant('(a{sv})', [{
-            Transport: new GLib.Variant('s', 'le'),
-            DuplicateData: new GLib.Variant('b', true),
-        }]));
-        if (this._wanted)
-            await call(bus, adapter, ADAPTER, 'StartDiscovery', null);
+        try {
+            await call(bus, adapter, ADAPTER, 'SetDiscoveryFilter', new GLib.Variant('(a{sv})', [{
+                Transport: new GLib.Variant('s', 'le'),
+                DuplicateData: new GLib.Variant('b', true),
+            }]));
+            // Nor after a stop() that another start() followed: that one starts its own.
+            if (this._wanted && this._subscriptions === subscriptions)
+                await call(bus, adapter, ADAPTER, 'StartDiscovery', null);
+        } catch (e) {
+            // InProgress: this connection's discovery runs already. Anything else is undone,
+            // or every later start() would take this one for a scan.
+            if (e instanceof GLib.Error && Gio.DBusError.get_remote_error(e) === 'org.bluez.Error.InProgress')
+                return;
+            if (this._subscriptions === subscriptions) {
+                for (const id of subscriptions)
+                    bus.signal_unsubscribe(id);
+                this._subscriptions = [];
+                this._adapter = null;
+            }
+            throw e;
+        }
     }
 
     _look(path, props) {

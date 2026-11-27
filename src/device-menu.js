@@ -23,7 +23,7 @@ export function setLook(settings, menu, key, did, value) {
 }
 
 function toast(parent, title) {
-    parent.get_root()?.add_toast?.(new Adw.Toast({title, timeout: 6}));
+    parent?.get_root()?.add_toast?.(new Adw.Toast({title, timeout: 6}));
 }
 
 function confirmRemove(device, home, parent, onRemoved) {
@@ -44,11 +44,13 @@ function confirmRemove(device, home, parent, onRemoved) {
     dialog.connect('response', (_dialog, response) => {
         if (response !== 'remove')
             return;
+        // Told in the window: a device page asking goes with onRemoved, before the answer.
+        const root = parent.get_root();
         onRemoved?.();
         removeDevice(home.appSettings, device).then(freed => {
             if (!freed)
-                toast(parent, _('Removed. The accessory could not be reached to forget Nook; reset it before pairing it again.'));
-        }).catch(e => toast(parent, e.message));
+                toast(root, _('Removed. The accessory could not be reached to forget Nook; reset it before pairing it again.'));
+        }).catch(e => toast(root, e.message));
     });
     dialog.present(parent);
 }

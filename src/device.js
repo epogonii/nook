@@ -17,7 +17,7 @@ import {heroColor, heroOf} from './hero.js';
 import {HistorySection, alertsGroup} from './history.js';
 import {IN_HERO} from './props.js';
 import {heardOf, isBluetooth, isOn, macText, ownSwitch, spanText, whenText} from './text.js';
-import {SceneArea, dropPicture, glyphArea, iconDialog, lookOf, renameDialog, sceneOf, tintClass} from './widgets.js';
+import {SceneArea, dropPicture, glyphArea, iconDialog, inSight, lookOf, renameDialog, sceneOf, tintClass} from './widgets.js';
 
 // The services a did belongs to, by its prefix; a bare did is Mi Home's.
 const SOURCES = {
@@ -199,8 +199,11 @@ class DevicePage extends Adw.NavigationPage {
         this._readSpec().catch(logError);
         this._history.refresh().catch(logError);
         this._specTimer = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, SPEC_EVERY, () => {
-            this._readSpec().catch(logError);
-            this._history.refresh().catch(logError);
+            // Not behind a minimized window, as the cards.
+            if (inSight(this)) {
+                this._readSpec().catch(logError);
+                this._history.refresh().catch(logError);
+            }
             return GLib.SOURCE_CONTINUE;
         });
     }

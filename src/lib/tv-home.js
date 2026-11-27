@@ -67,6 +67,14 @@ export function keepSecret(tv, secret) {
         JSON.stringify(secret));
 }
 
+// The window pairs in this process; drivers made before a pairing never read it.
+const homes = new Set();
+
+export function paired(id) {
+    for (const home of homes)
+        home._paired(id);
+}
+
 const quiet = e => e instanceof TvError || e instanceof GLib.Error;
 
 // TVs report a power change seconds late, after Wake-on-LAN tens of seconds.
@@ -109,6 +117,7 @@ export class TvHome {
             });
             return device;
         });
+        homes.add(this);
     }
 
     // Drivers that keep a connection open push changes through onUpdate.
@@ -185,16 +194,34 @@ export class TvHome {
     }
 
     rest() {
-        for (const link of this._links.values()) {
-            link.driver?.then(driver => driver.close()).catch(() => {});
-            link.driver = null;
-            link.round++;
-            link.lists = {};
-            link.listed = {};
+        for (const link of this._links.values())
+            this._reset(link);
+    }
+
+    _reset(link) {
+        link.driver?.then(driver => driver.close()).catch(() => {});
+        link.driver = null;
+        link.round++;
+        link.lists = {};
+        link.listed = {};
+    }
+
+    // A pairing made in the window. It may store the refused text again ({allowed: true}),
+    // so the refusal goes with it.
+    _paired(id) {
+        for (const device of this.devices) {
+            const link = this._links.get(device.did);
+            if (link.tv.id !== id)
+                continue;
+            link.refused = null;
+            this._reset(link);
+            this.readDevice(device).then(() => this.onChange?.(device))
+                .catch(e => console.warn(`nook: tv: ${e.message}`));
         }
     }
 
     abort() {
+        homes.delete(this);
         this.rest();
     }
 

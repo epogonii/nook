@@ -45,6 +45,9 @@ const QUICK_SETTINGS_MARGIN = 12;
 // CARD_LOCAL/CARD_CLOUD ms and it has been untouched for CARD_TOUCHED ms.
 const CARD_TICK = 1;
 
+const BUTTONS = Clutter.ModifierType.BUTTON1_MASK | Clutter.ModifierType.BUTTON2_MASK |
+    Clutter.ModifierType.BUTTON3_MASK;
+
 export const NookButton = GObject.registerClass(
 class NookButton extends PanelMenu.Button {
     _init(settings, openPreferences, path, alerts, app) {
@@ -103,8 +106,10 @@ class NookButton extends PanelMenu.Button {
         this.menu.box.add_child(this._panel);
 
         const header = this._header = new St.BoxLayout({style_class: 'nook-header'});
-        this._backButton = this._addRoundButton(header, 'go-previous-symbolic', _('Back'),
-            () => this._closeCard());
+        this._backButton = this._addRoundButton(header, 'go-previous-symbolic', _('Back'), () => {
+            this._keepFocus(this._backButton);
+            this._closeCard();
+        });
         this._title = new St.Label({
             style_class: 'nook-title',
             text: _('Nook'),
@@ -239,9 +244,10 @@ class NookButton extends PanelMenu.Button {
                     this._closeCard();
                 else if (away)
                     this._render();
-                this._cast?.rest();
-                this._tv?.rest();
+                this._cast?.rest().catch(e => console.debug(`nook: cast: ${e.message}`));
+                this._tv?.rest().catch(e => console.debug(`nook: tv: ${e.message}`));
                 this._infoOpen.clear();
+                this._pressed = false;
                 this._stopCardTimer();
                 return;
             }
@@ -255,6 +261,7 @@ class NookButton extends PanelMenu.Button {
             this._read().catch(logError);
             this._stopCardTimer();
             this._cardTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, CARD_TICK, () => {
+                this._pressed &&= this._stillPressed();
                 this._refreshCard();
                 return GLib.SOURCE_CONTINUE;
             });
@@ -456,6 +463,22 @@ class NookButton extends PanelMenu.Button {
         return true;
     }
 
+    // A slider or the colour wheel grabs the pointer, so the list never sees its release:
+    // a press lasts while a button is down or a grab inside the list holds.
+    _stillPressed() {
+        const grab = global.stage.get_grab_actor();
+        const [, , mods] = global.get_pointer();
+        return Boolean(grab && this._scroll.contains(grab)) || (mods & BUTTONS) !== 0;
+    }
+
+    // Key focus left on an actor about to go drops to the stage, out of reach of the menu's
+    // arrow keys, and an entry destroyed with it stays with the input method.
+    _keepFocus(...actors) {
+        const focus = global.stage.get_key_focus();
+        if (focus && actors.some(actor => actor.contains(focus)))
+            this._menu.actor.grab_key_focus();
+    }
+
     _roundButton(iconName, label, onClick) {
         const button = new St.Button({
             style_class: 'nook-round-button',
@@ -518,23 +541,21 @@ class NookButton extends PanelMenu.Button {
         this._stopCardTimer();
         this._app.release(this._cameraApi);
         this._cameraApi = null;
-        this._app.release(this._cameraControls);
-        this._cameraControls = null;
+        this._releaseControls();
         if (this._sirenTimer)
             GLib.source_remove(this._sirenTimer);
         this._sirenTimer = 0;
         this._alerts.onReport = null;
         this._camera?.stop();
         this._camera = null;
-        this._panner?.finish();
-        this._panner = null;
-        if (this._climate?.nudging)
-            GLib.source_remove(this._climate.nudging);
+        this._climate?.flush?.();
         this._climate?.scene.run(false);
         this._hero?.scene?.run(false);
         this._forgetMedia();
         this._forgetMap();
         this._card = null;
+        // Replies still on the way sync no destroyed tiles.
+        this._tiles = [];
         this._forgetScroll();
         this._stopReadings();
         this._menu.disconnectObject(this);
@@ -550,17 +571,15 @@ class NookButton extends PanelMenu.Button {
     }
 
     _clear() {
+        this._keepFocus(this._body, this._chips);
         this._camera?.stop();
         this._camera = null;
         this._app.release(this._cameraApi);
         this._cameraApi = null;
-        this._app.release(this._cameraControls);
-        this._cameraControls = null;
+        this._releaseControls();
         if (this._sirenTimer)
             GLib.source_remove(this._sirenTimer);
         this._sirenTimer = 0;
-        this._panner?.finish();
-        this._panner = null;
         this._climate?.flush?.();
         this._climate?.scene.run(false);
         this._climate = null;
@@ -581,6 +600,17 @@ class NookButton extends PanelMenu.Button {
         this._sortButton.visible = false;
         this._tiles = [];
         this._drawnOffline = null;
+    }
+
+    // The app drops the controls on Release and answers what comes after with "gone": a pan
+    // still turning gets its stop first, or a C200 keeps going to its end stop.
+    _releaseControls() {
+        const controls = this._cameraControls;
+        const stopped = this._panner?.finish();
+        this._cameraControls = null;
+        this._panner = null;
+        if (controls)
+            Promise.resolve(stopped).finally(() => this._app.release(controls));
     }
 
     _message(text, action = null) {

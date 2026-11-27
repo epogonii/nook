@@ -118,12 +118,14 @@ export class Panner {
         this._queue(() => this._camera.home());
     }
 
+    // Settles once the stop and everything before it are done: the controls are released after.
     finish() {
-        if (!this._timer)
-            return;
-        GLib.source_remove(this._timer);
-        this._timer = 0;
-        this._queue(() => this._camera.stop());
+        if (this._timer) {
+            GLib.source_remove(this._timer);
+            this._timer = 0;
+            this._queue(() => this._camera.stop());
+        }
+        return this._chain;
     }
 
     _queue(task) {
@@ -298,10 +300,11 @@ class CameraView extends St.Widget {
             }
             this._feed = feed;
             const frames = new Gio.DataInputStream({base_stream: stream, buffer_size: 1 << 20});
+            // Closed here, not in stop(): a stream with a read pending refuses to close.
             this._readFrames(frames, cancellable).catch(e => {
                 if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
                     logError(e);
-            });
+            }).finally(() => frames.close_async(GLib.PRIORITY_DEFAULT, null, null));
         }).catch(e => {
             if (this._cancellable === cancellable)
                 this._show(e.message);
@@ -336,7 +339,8 @@ class CameraView extends St.Widget {
                 return;
             const [width, height] = line.split(' ').map(Number);
             const frame = await readExactly(stream, width * height * 3, cancellable);
-            if (!frame)
+            // A read done just before stop() still lands: the view may be gone.
+            if (!frame || cancellable.is_cancelled())
                 return;
             this._content.set_bytes(...context, frame, Cogl.PixelFormat.RGB_888, width, height, width * 3);
             this._waiting.visible = false;

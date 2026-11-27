@@ -232,13 +232,16 @@ class HueGroup extends FoldGroup {
                     throw e;
                 const offered = client.offered;
                 client.abort();
-                if (!await askToTrust(this, bridge.fingerprint, offered))
+                // No dialog once the window is gone: it would open as a window of its own.
+                if (this._closed || !await askToTrust(this, bridge.fingerprint, offered))
                     return;
                 client = new Hue.HueBridge({ip: bridge.ip, fingerprint: offered});
                 config = await client.config();
             }
             if (config.id !== bridge.id)
                 throw new SpecError(_('Another bridge answers at this address now. Search again.'));
+            if (this._closed)
+                return;
             const paired = client;
             cancellable.connect(() => paired.abort());
             close = waitingDialog(this, _('Press the Link Button'),

@@ -53,6 +53,8 @@ class NookToggle extends QuickSettings.QuickMenuToggle {
             toggleMode: false,
         });
         this.connect('clicked', () => this.menu.open());
+        // Quick Settings keeps a toggle's menu, with the panel moved into it, after the toggle.
+        this.connect('destroy', () => this.menu.destroy());
     }
 });
 
@@ -244,8 +246,7 @@ export default class NookExtension extends Extension {
             return;
         this._restarting = GLib.timeout_add(GLib.PRIORITY_DEFAULT, APP_RESTART, () => {
             this._restarting = 0;
-            this._alerts.stop();
-            this._alerts.start();
+            this._alerts.restart();
             this._button?.reload().catch(logError);
             return GLib.SOURCE_REMOVE;
         });

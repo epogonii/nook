@@ -163,16 +163,22 @@ class CloudAirconGroup extends FoldGroup {
     async _read(given = null) {
         if (this._busy)
             return;
+        this._busy = true;
         const module = this._spec.module;
-        const login = given ?? await savedAccount(module.SECRET);
+        let login = given;
+        try {
+            login ??= await savedAccount(module.SECRET);
+        } finally {
+            this._busy = Boolean(login);
+        }
         if (!login)
             return;
-        this._busy = true;
         await this._sync();
         try {
             const {account, devices} = await module.connect(login);
-            // Unchanged, the saved login stays as it is: the shell may have renewed it since.
-            if (JSON.stringify(account) !== JSON.stringify(login))
+            // A typed login is kept; the saved one only when it changed: the shell may have
+            // renewed it since.
+            if (given || JSON.stringify(account) !== JSON.stringify(login))
                 await module.store(account);
             const json = JSON.stringify(devices);
             if (json !== this._settings.get_string(this._key))

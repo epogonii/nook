@@ -54,13 +54,17 @@ export class TvCard {
     }
 
     _fillTvCard(device) {
+        const shown = this._tvCard?.device === device;
+        if (shown && this._held())
+            return;
         const home = device.source;
         const state = device.state;
         if (!state) {
             this._message(_('The TV is not answering. Is it on the same network?'));
             return;
         }
-        const scroll = this._tvCard?.device === device ? this._scroll.vadjustment.value : 0;
+        const scroll = shown ? this._scroll.vadjustment.value : 0;
+        const focus = this._focusPath();
         this._clear();
         const act = task => this._tvDo(device, task).catch(logError);
         const online = device.online !== false;
@@ -234,6 +238,7 @@ export class TvCard {
         this._tvCard = t;
         t.scene.run(Scenes.moves('tv', scene) && this._menu.isOpen);
         this._putScrollBack(scroll);
+        this._refocus(focus);
     }
 
     _fillTvRemote(drawer, device, act) {

@@ -376,8 +376,11 @@ export class ShellyHome extends SpecHome {
     }
 
     _answered(id) {
-        if (this._refused.delete(id) && this._refused.size === 0)
-            this.onBack?.();
+        if (!this._refused.delete(id) || this._refused.size > 0)
+            return;
+        // A later refusal is told again.
+        this._told = false;
+        this.onBack?.();
     }
 
     // A password set in Nook again is read next time.

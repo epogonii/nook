@@ -205,11 +205,16 @@ class SmartLifeGroup extends FoldGroup {
     async _read() {
         if (this._busy)
             return;
-        const cloud = await SmartLife.SmartLifeCloud.load();
+        this._busy = true;
+        let cloud = null;
+        try {
+            cloud = await SmartLife.SmartLifeCloud.load();
+        } finally {
+            this._busy = Boolean(cloud);
+        }
         if (!cloud)
             return;
         cloud.onRefresh = account => SmartLife.storeAccount(account).catch(logError);
-        this._busy = true;
         await this._sync();
         try {
             const entries = [];

@@ -32,24 +32,31 @@ export function lookOf(device, icons = {}) {
 
 const hex = ([r, g, b]) => `#${[r, g, b].map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
 
-// One class per kind colour, made when first needed: GTK CSS takes no inline style.
-const tints = new Set();
+// One class per colour, made when first needed: GTK CSS takes no inline style. Readings tint
+// in endless shades, so colours are snapped to 1/64, finer than the eye tells, and the classes
+// share one provider: GTK looks through every provider for every widget.
+const TINT_STEP = 64;
+const tints = new Map();
+let tinted = null;
 
 export function tintClass(color) {
-    const name = `nook-tint-${hex(color).slice(1)}`;
+    const rgb = color.map(v => Math.round(v * TINT_STEP) / TINT_STEP);
+    const name = `nook-tint-${hex(rgb).slice(1)}`;
     if (!tints.has(name)) {
-        tints.add(name);
-        const provider = new Gtk.CssProvider();
-        const shade = share => `rgb(${color.map(v => Math.round(v * 255 * share)).join(', ')})`;
+        const shade = share => `rgb(${rgb.map(v => Math.round(v * 255 * share)).join(', ')})`;
         // As the extension paints them: a tinted well while off, the well filled while on,
         // a page's card shaded from the colour; a tile's status dot in it.
-        provider.load_from_string(`.nook-glyph.${name}:not(.offline) { background-color: alpha(${hex(color)}, 0.2); }
-            .nook-glyph.${name}.on { background-color: ${hex(color)}; }
-            button.nook-glyph.${name}.on:hover { background-color: shade(${hex(color)}, 1.08); }
+        tints.set(name, `.nook-glyph.${name}:not(.offline) { background-color: alpha(${hex(rgb)}, 0.2); }
+            .nook-glyph.${name}.on { background-color: ${hex(rgb)}; }
+            button.nook-glyph.${name}.on:hover { background-color: shade(${hex(rgb)}, 1.08); }
             .nook-hero.${name} { background-image: linear-gradient(to bottom, ${shade(0.5)}, ${shade(0.24)}); }
-            .nook-status-dot.${name} { background-color: ${hex(color)}; }`);
-        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+            .nook-status-dot.${name} { background-color: ${hex(rgb)}; }`);
+        if (!tinted) {
+            tinted = new Gtk.CssProvider();
+            Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), tinted,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+        tinted.load_from_string([...tints.values()].join('\n'));
     }
     return name;
 }
@@ -948,7 +955,11 @@ function motionOf(picture, hero, on) {
 // A device in the Home grid: its picture, or its glyph when it has none, or with pictures off
 // its page's drawing; the switch turns it on and off, the rest opens its page.
 export const Tile = GObject.registerClass({
-    Signals: {'open': {}, 'toggle': {}, 'menu': {param_types: [GObject.TYPE_DOUBLE, GObject.TYPE_DOUBLE]}},
+    Signals: {
+        'open': {},
+        'toggle': {param_types: [GObject.TYPE_BOOLEAN]},
+        'menu': {param_types: [GObject.TYPE_DOUBLE, GObject.TYPE_DOUBLE]},
+    },
 }, class Tile extends Adw.Bin {
     _init(device, name, look) {
         super._init({layout_manager: new AspectLayout(1, 220), css_classes: ['nook-tile']});
@@ -993,7 +1004,7 @@ export const Tile = GObject.registerClass({
         this._switch.update_property([Gtk.AccessibleProperty.LABEL], [name]);
         this._switch.connect('notify::active', () => {
             if (!this._syncing)
-                this.emit('toggle');
+                this.emit('toggle', this._switch.active);
         });
         this._more = new Gtk.Button({
             icon_name: 'view-more-symbolic',
@@ -1079,7 +1090,8 @@ export const Tile = GObject.registerClass({
         const pictured = this._picture.set(picture, {
             screen: screen ?? (picture === 'temperature-humidity-sensor' ? NO_READING : null),
             glow: on ? glowOf(this.device) : null,
-            dark: kind === 'tv' && !on,
+            // Any television, not only the TV kind: a Home Assistant one is a switch.
+            dark: picture === 'television' && !on,
             motion: picture && !offline ? motionOf(picture, hero, on) : null,
             water: picture && GAUGES[picture] ? Scenes.tint('kettle', hero.state) ?? [0.5, 0.7, 0.95] : null,
         });

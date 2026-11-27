@@ -214,7 +214,9 @@ export class SpecCard {
             covered.add(key(own));
         else if (device.primary.kind === 'switch')
             covered.add(this._key(service, device.primary.props[0]));
-        const lit = () => (own ? values.get(key(own)) === true : device.values?.[0] === true);
+        // Not values: the wheel and the swatches keep this from the sync that made them, and
+        // each read brings a new map.
+        const lit = () => (own ? this._values.get(key(own)) === true : device.values?.[0] === true);
         const setLit = on => {
             if (own)
                 return this._write(service, own, on);
@@ -336,14 +338,15 @@ export class SpecCard {
         const timer = find(['off-delay-time'], p => NUMBER_FORMATS.includes(p.format) && p.range);
         if (timer) {
             covered.add(timer.key);
-            const hours = timer.prop.unit === 'hours';
+            // s in the spec's unit; minutes where it gives none.
+            const unit = {hours: 3600, minutes: 60, seconds: 1}[timer.prop.unit] ?? 60;
             const max = timer.prop.range[1];
             const say = minutes => (minutes < 60
                 ? _('%s min').replace('%s', minutes)
                 : _('%s h').replace('%s', numberFormat.format(Math.round(minutes / 6) / 10)));
             const choices = [[0, _('Off'), 'clock']];
             for (const minutes of [30, 60, 120, 240, 480]) {
-                const value = hours ? minutes / 60 : minutes;
+                const value = minutes * 60 / unit;
                 if (Number.isInteger(value) && value <= max)
                     choices.push([value, say(minutes), 'clock']);
             }
@@ -351,7 +354,8 @@ export class SpecCard {
                 title: _('Timer'),
                 glyph: 'clock',
                 value: timer.value,
-                text: timer.value > 0 ? say(hours ? timer.value * 60 : timer.value) : _('Off'),
+                // Counting down in seconds, the last part of a minute shows as a minute.
+                text: timer.value > 0 ? say(Math.ceil(timer.value * unit / 60)) : _('Off'),
                 choices,
                 pick: value => write(timer, value),
             });

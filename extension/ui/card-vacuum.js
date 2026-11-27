@@ -293,6 +293,8 @@ export class VacuumCard {
     // Cached map first, refetched when stale. While cleaning, follow map-view history if
     // the robot has it (_followRobot()), else request a whole new map periodically.
     async _loadMap(view) {
+        // Not this._home: a lock or reload drops it while a read waits.
+        const home = view.device.source;
         const did = view.device.did;
         const cached = this._maps.get(did);
         if (cached)
@@ -302,10 +304,12 @@ export class VacuumCard {
             let file = null, map = null;
             try {
                 if (view.working && view.request && !view.live) {
-                    await this._home.requestMap(view.device, view.siid, view.request.aiid, view.request.piid);
+                    await home.requestMap(view.device, view.siid, view.request.aiid, view.request.piid);
                     await Timers.sleep(3000);
+                    if (this._map !== view)
+                        return;
                 }
-                file = await this._home.mapFile(view.device, view.siid, view.piid);
+                file = await home.mapFile(view.device, view.siid, view.piid);
                 map = file ? decodeMap(file.text) : null;
             } catch (e) {
                 if (!(e instanceof XiaomiError) && !(e instanceof MapError) && !(e instanceof GLib.Error))
@@ -345,13 +349,14 @@ export class VacuumCard {
     }
 
     async _followRobot(view) {
+        const home = view.device.source;
         const entry = this._maps.get(view.device.did);
         if (!entry || entry.following)
             return;
         entry.following = true;
         try {
             if (!entry.robot) {
-                const last = await this._home.lastTold(view.device, view.siid, view.live);
+                const last = await home.lastTold(view.device, view.siid, view.live);
                 let frame = null;
                 try {
                     frame = last ? decodeMap(String(last.value)) : null;
@@ -365,7 +370,7 @@ export class VacuumCard {
                         this._showMap(this._map, entry);
                 }
             }
-            const frames = await this._home.propHistory(view.device, view.siid, view.live, entry.seen + 1);
+            const frames = await home.propHistory(view.device, view.siid, view.live, entry.seen + 1);
             for (const [i, {time, value}] of frames.entries()) {
                 // Yield to the main loop every 100 frames so the shell doesn't stall.
                 if (i % 100 === 99) {

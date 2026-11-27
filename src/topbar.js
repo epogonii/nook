@@ -17,7 +17,9 @@ const PROJECT_URL = 'https://github.com/epogonii/nook';
 const rgbaOf = rgb => new Gdk.RGBA({red: ((rgb >> 16) & 255) / 255, green: ((rgb >> 8) & 255) / 255, blue: (rgb & 255) / 255, alpha: 1});
 const rgbOf = ({red, green, blue}) => (Math.round(red * 255) << 16) | (Math.round(green * 255) << 8) | Math.round(blue * 255);
 
-function choiceRow(menu, key, choices, props) {
+// handlers: gets the ids of what is connected to the menu, for the page to let go of: the menu
+// outlives the window, and a row's destroy never comes while a handler holds it.
+function choiceRow(menu, key, choices, props, handlers) {
     const row = new Adw.ComboRow({...props, model: Gtk.StringList.new(choices.map(([, label]) => label))});
     const sync = () => {
         const i = choices.findIndex(([value]) => value === menu.get_string(key));
@@ -29,14 +31,13 @@ function choiceRow(menu, key, choices, props) {
         if (value && value !== menu.get_string(key))
             menu.set_string(key, value);
     });
-    const handler = menu.connect(`changed::${key}`, sync);
-    row.connect('destroy', () => menu.disconnect(handler));
+    handlers.push(menu.connect(`changed::${key}`, sync));
     return row;
 }
 
-function switchRow(menu, key, props) {
+function switchRow(menu, key, props, handlers) {
     const row = new Adw.SwitchRow(props);
-    menu.bind(key, row, 'active');
+    handlers.push(menu.bind(key, row, 'active'));
     return row;
 }
 
@@ -52,12 +53,12 @@ function lightCount(menu, key, lights) {
 
 const nameOf = (settings, device) => settings.get_value('names').deepUnpack()[device.did] || device.name;
 
-function placementGroup(menu) {
+function placementGroup(menu, handlers) {
     const group = new Adw.PreferencesGroup({title: _('Placement')});
     const shown = switchRow(menu, 'top-bar-icon', {
         title: _('Show in the Top Bar'),
         subtitle: _('Off: nothing of Nook is in the top bar, only its tile in Quick Settings.'),
-    });
+    }, handlers);
     group.add(shown);
     const location = choiceRow(menu, 'location', [
         ['panel', _('Top bar button')],
@@ -65,7 +66,7 @@ function placementGroup(menu) {
     ], {
         title: _('Location'),
         subtitle: _('A button of its own, or a tile next to Wi-Fi and Bluetooth.'),
-    });
+    }, handlers);
     group.add(location);
     const box = choiceRow(menu, 'panel-box', [
         ['left', pgettext('top bar area', 'Left')],
@@ -74,14 +75,14 @@ function placementGroup(menu) {
     ], {
         title: _('Top Bar Area'),
         subtitle: _('Which part of the top bar the button is in.'),
-    });
+    }, handlers);
     group.add(box);
     const index = new Adw.SpinRow({
         title: _('Position'),
         subtitle: _('Counted from the left of that area. Zero is first.'),
         adjustment: new Gtk.Adjustment({lower: 0, upper: 20, step_increment: 1, page_increment: 1}),
     });
-    menu.bind('panel-index', index, 'value');
+    handlers.push(menu.bind('panel-index', index, 'value'));
     group.add(index);
     const middle = choiceRow(menu, 'middle-click', [
         ['none', _('Nothing')],
@@ -90,12 +91,12 @@ function placementGroup(menu) {
     ], {
         title: _('Middle Click'),
         subtitle: _('On the button in the top bar.'),
-    });
+    }, handlers);
     group.add(middle);
     const hover = switchRow(menu, 'hover-switch', {
         title: _('Switch Menus on Hover'),
         subtitle: _('Pointing at another top bar button closes Nook and opens that menu. Off: Nook stays open until a click outside it.'),
-    });
+    }, handlers);
     group.add(hover);
     const follow = () => {
         // An extension from before the switch doesn't send it.
@@ -107,12 +108,11 @@ function placementGroup(menu) {
             row.sensitive = own;
     };
     follow();
-    const handlers = ['changed::location', 'changed::top-bar-icon'].map(signal => menu.connect(signal, follow));
-    group.connect('destroy', () => handlers.forEach(id => menu.disconnect(id)));
+    handlers.push(...['changed::location', 'changed::top-bar-icon'].map(signal => menu.connect(signal, follow)));
     return group;
 }
 
-function menuGroup(menu) {
+function menuGroup(menu, handlers) {
     const group = new Adw.PreferencesGroup({title: _('Menu')});
     group.add(choiceRow(menu, 'view', [
         ['tabs', _('Rooms as tabs')],
@@ -122,15 +122,15 @@ function menuGroup(menu) {
     ], {
         title: _('View'),
         subtitle: _('How the menu lays out the devices.'),
-    }));
+    }, handlers));
     group.add(switchRow(menu, 'type-colors', {
         title: _('Colour by Device Type'),
         subtitle: _('Fans, lights and sensors each get a colour of their own instead of the accent colour.'),
-    }));
+    }, handlers));
     const scenes = switchRow(menu, 'scenes-compact', {
         title: _('Compact Scenes'),
         subtitle: _('Scenes as one row of buttons under the header, instead of a section of their own.'),
-    });
+    }, handlers);
     group.add(scenes);
     group.add(choiceRow(menu, 'switcher-style', [
         ['bar', _('Static')],
@@ -139,7 +139,7 @@ function menuGroup(menu) {
     ], {
         title: _('Tabs at the Bottom'),
         subtitle: _('Home and the sections chosen below, while they have devices.'),
-    }));
+    }, handlers));
 
     const sections = [
         ['scenes', _('Scenes')],
@@ -154,7 +154,7 @@ function menuGroup(menu) {
     tabRows.add_row(switchRow(menu, 'switcher-auto', {
         title: _('Automatic'),
         subtitle: _('Up to six sections with the most devices.'),
-    }));
+    }, handlers));
     const tabs = sections.map(([id, title]) => {
         const row = new Adw.SwitchRow({title});
         row.connect('notify::active', () => {
@@ -186,14 +186,13 @@ function menuGroup(menu) {
         scenes.sensitive = !shown || auto || !chosen.includes('scenes');
     };
     follow();
-    const handlers = ['changed::switcher-style', 'changed::switcher-auto', 'changed::switcher-tabs']
-        .map(signal => menu.connect(signal, follow));
-    group.connect('destroy', () => handlers.forEach(handler => menu.disconnect(handler)));
+    handlers.push(...['changed::switcher-style', 'changed::switcher-auto', 'changed::switcher-tabs']
+        .map(signal => menu.connect(signal, follow)));
     return group;
 }
 
 // Rooms are keyed by lower-cased name, as the extension merges same-named rooms.
-function roomTabsContent(menu, devices) {
+function roomTabsContent(menu, devices, handlers) {
     const page = new Adw.PreferencesPage();
     const group = new Adw.PreferencesGroup({
         description: _('The tabs shown over the tiles. A room left out keeps its devices under All.'),
@@ -230,8 +229,7 @@ function roomTabsContent(menu, devices) {
         all.label = rows.some(([key]) => hidden.includes(key)) ? _('Show All') : _('Hide All');
     };
     sync();
-    const handler = menu.connect('changed::hidden-rooms', sync);
-    page.connect('destroy', () => menu.disconnect(handler));
+    handlers.push(menu.connect('changed::hidden-rooms', sync));
     page.add(group);
     return page;
 }
@@ -252,7 +250,7 @@ function iconToggle(icons, tooltip, active, onToggled) {
 }
 
 // The menu's order, pins and hidden devices; rows drag to move a tile.
-function orderContent(menu, settings, found) {
+function orderContent(menu, settings, found, handlers) {
     const page = new Adw.PreferencesPage();
     const group = new Adw.PreferencesGroup({
         description: _('Drag a row to move its tile. Pinned devices come first and have a tab of their own.'),
@@ -298,13 +296,12 @@ function orderContent(menu, settings, found) {
     };
     fill();
     // Pins and hiding reorder the list, so the rows are made again.
-    const handlers = ['order', 'pinned', 'hidden'].map(key => menu.connect(`changed::${key}`, () => {
+    handlers.push(...['order', 'pinned', 'hidden'].map(key => menu.connect(`changed::${key}`, () => {
         GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
             fill();
             return GLib.SOURCE_REMOVE;
         });
-    }));
-    page.connect('destroy', () => handlers.forEach(id => menu.disconnect(id)));
+    })));
     page.add(group);
     return page;
 }
@@ -327,7 +324,7 @@ function devicePicker(menu, settings, key, devices, description, onChanged = () 
     return group;
 }
 
-function readingsContent(menu, settings, devices) {
+function readingsContent(menu, settings, devices, handlers) {
     const page = new Adw.PreferencesPage();
     const timing = new Adw.PreferencesGroup();
     const interval = new Adw.SpinRow({
@@ -335,7 +332,7 @@ function readingsContent(menu, settings, devices) {
         subtitle: _('Minutes. Each time is one small request to each account or device with a reading there, and none is made while the screen is locked.'),
         adjustment: new Gtk.Adjustment({lower: 1, upper: 60, step_increment: 1, page_increment: 5}),
     });
-    menu.bind('panel-interval', interval, 'value');
+    handlers.push(menu.bind('panel-interval', interval, 'value'));
     timing.add(interval);
     page.add(timing);
     page.add(devicePicker(menu, settings, 'panel-sensors', devices,
@@ -410,6 +407,8 @@ class TopBarPage extends Adw.NavigationPage {
         view.add_top_bar(header);
         this.child = view;
 
+        this._handlers = [];
+        this._subpages = new Set();
         this._present = menu.connect('notify::present', () => this._sync());
         this._lists = ['pinned', 'hidden', 'panel-sensors', 'login-lights', 'notify-lights', 'hidden-rooms']
             .map(key => menu.connect(`changed::${key}`, () => this._describe()));
@@ -420,6 +419,14 @@ class TopBarPage extends Adw.NavigationPage {
         this._menu.disconnect(this._present);
         this._lists.forEach(id => this._menu.disconnect(id));
         this._lists = [];
+        this._letGo(this._handlers);
+        this._subpages.forEach(handlers => this._letGo(handlers));
+        this._subpages.clear();
+    }
+
+    _letGo(handlers) {
+        for (const id of handlers.splice(0))
+            this._menu.disconnect(id);
     }
 
     _sync() {
@@ -452,24 +459,31 @@ class TopBarPage extends Adw.NavigationPage {
     _build() {
         const menu = this._menu;
         const page = new Adw.PreferencesPage();
-        page.add(placementGroup(menu));
-        page.add(menuGroup(menu));
+        page.add(placementGroup(menu, this._handlers));
+        page.add(menuGroup(menu, this._handlers));
 
         const devices = new Adw.PreferencesGroup({title: _('Devices')});
         this._rows = {};
         const open = (id, title, content) => {
             const row = navigationRow(title);
             row.connect('activated', () => {
-                const sub = subpage(title, content(), `top-bar:${id}`);
+                const handlers = [];
+                const sub = subpage(title, content(handlers), `top-bar:${id}`);
+                this._subpages.add(handlers);
+                // Popped or replaced: a page left is not shown again.
+                sub.connect('hidden', () => {
+                    this._subpages.delete(handlers);
+                    this._letGo(handlers);
+                });
                 this._nav.push(sub);
             });
             devices.add(row);
             this._rows[id] = row;
         };
         const lights = () => this._devices.filter(isLight);
-        open('order', _('Order and Visibility'), () => orderContent(menu, this._settings, this._devices));
-        open('rooms', _('Room Tabs'), () => roomTabsContent(menu, this._devices));
-        open('readings', _('Readings in the Top Bar'), () => readingsContent(menu, this._settings, this._devices));
+        open('order', _('Order and Visibility'), handlers => orderContent(menu, this._settings, this._devices, handlers));
+        open('rooms', _('Room Tabs'), handlers => roomTabsContent(menu, this._devices, handlers));
+        open('readings', _('Readings in the Top Bar'), handlers => readingsContent(menu, this._settings, this._devices, handlers));
         open('login', _('Lights at Login'), () => {
             const content = new Adw.PreferencesPage();
             content.add(devicePicker(menu, this._settings, 'login-lights', lights(), _('Switched on each time you log in.')));

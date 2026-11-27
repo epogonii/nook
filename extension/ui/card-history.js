@@ -75,9 +75,10 @@ export class HistoryCard {
         }
 
         if (log) {
+            // The app keeps it; its patch lands before the call returns.
             if (device.lastEvent === undefined && device.primary.props.length === 0) {
-                home.noteEvent(device, entries[0] ?? null);
-                this._syncHero(device);
+                home.noteEvent(device, entries[0] ?? null).then(() => this._syncHero(device))
+                    .catch(e => console.debug(`nook: ${device.name}: ${e.message}`));
             }
             log.destroy_all_children();
             const labels = new Map(eventKeys);

@@ -140,10 +140,15 @@ class HassGroup extends FoldGroup {
     async _read(given = null) {
         if (this._busy)
             return;
-        const account = given ?? await this._account();
+        this._busy = true;
+        let account = given;
+        try {
+            account ??= await this._account();
+        } finally {
+            this._busy = Boolean(account);
+        }
         if (!account)
             return;
-        this._busy = true;
         await this._sync();
         const client = new Hass.HassClient(account.url, account.token);
         try {

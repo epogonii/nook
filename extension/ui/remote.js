@@ -53,6 +53,9 @@ export const DEVICE_KEYS = ['xiaomi-user-id', 'gree-units', 'aircons', 'tapo-cam
 
 const TARGET = Symbol('remote');
 
+// Kinds that come with Xiaomi(), not with Attach.
+const MI_HOME = ['xiaomi', 'scenes'];
+
 // Logins the extension kept before the app existed.
 function savedLogins() {
     const schema = new Secret.Schema('io.github.epogonii.nook', Secret.SchemaFlags.NONE, {
@@ -90,6 +93,8 @@ export class App {
         this._bus = Gio.DBus.session;
         this._targets = new Map();
         this._feeds = new Map();
+        // Tokens unlike those of the App before disable(), whose calls may still run in the app.
+        this._tokens = GLib.uuid_string_random();
         this._next = 0;
         this._attached = 0;
         this.onReloaded = null;
@@ -188,8 +193,14 @@ export class App {
         return reviveError(fields, ERRORS);
     }
 
-    // The settings and logins from before the app, handed over once.
-    async migrate(settings) {
+    // The settings and logins from before the app, handed over once. Tried once per enable:
+    // a keyring prompt dismissed comes back at the next login, not at each reload.
+    migrate(settings) {
+        this._migration ??= this._handOver(settings);
+        return this._migration;
+    }
+
+    async _handOver(settings) {
         const [wantsSettings, wantsSecrets] = await this._call('Wants', null, '(bb)');
         if (wantsSettings)
             await this.import(settings);
@@ -212,14 +223,26 @@ export class App {
         const [version, json] = await this._call('Attach', null, '(us)');
         if (version !== API_VERSION)
             return {version, homes: []};
-        return {version, homes: JSON.parse(json).homes.map(info => this._remote(info))};
+        const {homes} = JSON.parse(json);
+        this._prune(homes, kind => !MI_HOME.includes(kind));
+        return {version, homes: homes.map(info => this._remote(info))};
     }
 
     // state: 'ok', 'none', 'unreadable' or 'keyring' (with message).
     async xiaomi() {
         const [json] = await this._call('Xiaomi', null, '(s)');
         const {state, message, homes} = JSON.parse(json);
+        this._prune(homes, kind => MI_HOME.includes(kind));
         return {state, message, homes: homes.map(info => this._remote(info))};
+    }
+
+    // The homes of those kinds a rebuild in the app replaced.
+    _prune(homes, ofKind) {
+        const ids = new Set(homes.map(info => info.id));
+        for (const [id, target] of this._targets) {
+            if (!target.remote && ofKind(target.kind) && !ids.has(id))
+                this._targets.delete(id);
+        }
     }
 
     detach() {
@@ -275,7 +298,8 @@ export class App {
         });
         const [index, feed] = reply.deepUnpack();
         this._feeds.set(feed, onEnded);
-        return {stream: new GioUnix.InputStream({fd: fds.get(index), close_fd: true}), feed};
+        // Taken out of the list, which would keep a copy open until GC.
+        return {stream: new GioUnix.InputStream({fd: fds.steal_fds()[index], close_fd: true}), feed};
     }
 
     closeFeed(feed) {
@@ -461,12 +485,17 @@ export class App {
             },
             cancellable: value => {
                 cancellable = value;
-                token = `t${++this._next}`;
-                handler = value.connect(() => this._void('Cancel', new GLib.Variant('(s)', [token])));
+                token = `${this._tokens}:${++this._next}`;
                 return token;
             },
         };
         const json = JSON.stringify(encode(args, hooks));
+        if (cancellable) {
+            // Cancelled already, it fails here as GIO calls do: connected now, its Cancel would
+            // go out before the Call and miss it.
+            cancellable.set_error_if_cancelled();
+            handler = cancellable.connect(() => this._void('Cancel', new GLib.Variant('(s)', [token])));
+        }
         try {
             const [result] = await this._call('Call', new GLib.Variant('(ssss)', [target.id, method, json, token]), '(s)');
             return decode(JSON.parse(result), this._hooks());

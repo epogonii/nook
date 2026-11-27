@@ -94,6 +94,7 @@ export class EwelinkHome {
         this._cloud = null;
         this._loading = null;
         this._states = new Map();
+        this._writes = new Map();
         this._channels = new Map();
         this._nextRead = 0;
         this._backoff = 0;
@@ -169,9 +170,13 @@ export class EwelinkHome {
             throw new EwelinkError('Not logged in to eWeLink');
         }
         try {
+            // A unit written while this read was out keeps what was written.
+            const writes = units.map(unit => this._writes.get(unit.id) ?? 0);
             const items = new Map((await cloud.devicesById(units.map(u => u.id))).map(i => [i.deviceid, i]));
-            for (const unit of units)
-                this._apply(unit, items.get(unit.id));
+            units.forEach((unit, i) => {
+                if ((this._writes.get(unit.id) ?? 0) === writes[i])
+                    this._apply(unit, items.get(unit.id));
+            });
         } catch (e) {
             if (cloud.expired)
                 this._expired();
@@ -248,9 +253,12 @@ export class EwelinkHome {
             throw new EwelinkError('Not logged in to eWeLink');
         const change = write(value);
         await cloud.setParams(unit.id, change);
-        const merged = {...params, ...change};
+        this._writes.set(unit.id, (this._writes.get(unit.id) ?? 0) + 1);
+        // A read may have answered while the write was out; params predates it.
+        const latest = this._states.get(unit.id)?.params ?? params;
+        const merged = {...latest, ...change};
         if (change.switches) {
-            const known = params.switches ?? [];
+            const known = latest.switches ?? [];
             merged.switches = [
                 ...known.map(s => change.switches.find(c => c.outlet === s.outlet) ?? s),
                 ...change.switches.filter(c => !known.some(s => s.outlet === c.outlet)),

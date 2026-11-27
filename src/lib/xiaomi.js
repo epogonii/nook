@@ -354,16 +354,20 @@ export class XiaomiCloud {
     }
 
     async call(server, path, data) {
+        const token = this.credentials.serviceToken;
         try {
             return await this._call(server, path, data);
         } catch (e) {
             if (!(e instanceof XiaomiError) || !refused(e.code))
                 throw e;
         }
-        // Concurrent calls hit the expiry together; they share one refresh.
-        this._refreshing ??= this.refresh().finally(() => {
-            this._refreshing = null;
-        });
+        // Concurrent calls hit the expiry together; they share one refresh. One sent with a
+        // token a refresh has replaced since just goes again.
+        if (this.credentials.serviceToken === token) {
+            this._refreshing ??= this.refresh().finally(() => {
+                this._refreshing = null;
+            });
+        }
         await this._refreshing;
         return this._call(server, path, data);
     }

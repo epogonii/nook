@@ -13,6 +13,9 @@ import * as Scenes from '../lib/scenes.js';
 import {COOL, WARM} from './climate.js';
 import {VERTICAL} from './text.js';
 
+// ms after the last arrow key before the value it set is written.
+const KEY_SETTLE = 700;
+
 // Wheel scrolls the card instead of moving the slider and sending the new value.
 export const CardSlider = GObject.registerClass(
 class CardSlider extends Slider.Slider {
@@ -27,6 +30,57 @@ class CardSlider extends Slider.Slider {
 
     vfunc_scroll_event() {
         return Clutter.EVENT_PROPAGATE;
+    }
+
+    // A drag is written on drag-end. Arrow keys emit no drag signals: their value goes out
+    // once they stop. Values shown from the device are not input.
+    _follow(preview, write) {
+        this._dragging = false;
+        this._showing = false;
+        this._settle = 0;
+        const settle = () => {
+            if (this._settle)
+                GLib.source_remove(this._settle);
+            this._settle = 0;
+        };
+        this.connect('notify::value', () => {
+            if (this._showing)
+                return;
+            preview();
+            if (this._dragging)
+                return;
+            settle();
+            this._settle = GLib.timeout_add(GLib.PRIORITY_DEFAULT, KEY_SETTLE, () => {
+                this._settle = 0;
+                write();
+                return GLib.SOURCE_REMOVE;
+            });
+        });
+        this.connect('drag-begin', () => {
+            settle();
+            this._dragging = true;
+        });
+        this.connect('drag-end', () => {
+            this._dragging = false;
+            write();
+        });
+        this.connect('destroy', () => {
+            if (this._settle) {
+                settle();
+                write();
+            }
+        });
+    }
+
+    // Never over a drag or a value still to be written.
+    _show(value) {
+        if (this._dragging || this._settle)
+            return;
+        this._showing = true;
+        // GNOME steps arrow keys from the value they last set, not from one set here.
+        this._unsnappedValue = null;
+        this.value = value;
+        this._showing = false;
     }
 
     // [[r, g, b]] fills the done part in that colour; more colours paint the whole bar
@@ -90,18 +144,7 @@ class TemperatureSlider extends CardSlider {
         this._max = max;
         this._step = step;
         this.x_expand = true;
-        this._dragging = false;
-        this.connect('notify::value', () => {
-            if (this._dragging)
-                preview(this.temperature);
-        });
-        this.connect('drag-begin', () => {
-            this._dragging = true;
-        });
-        this.connect('drag-end', () => {
-            this._dragging = false;
-            set(this.temperature);
-        });
+        this._follow(() => preview(this.temperature), () => set(this.temperature));
     }
 
     get temperature() {
@@ -111,8 +154,7 @@ class TemperatureSlider extends CardSlider {
     }
 
     showTemperature(temperature) {
-        if (!this._dragging)
-            this.value = (temperature - this._min) / (this._max - this._min);
+        this._show((temperature - this._min) / (this._max - this._min));
     }
 
     vfunc_repaint() {
@@ -172,28 +214,16 @@ class VolumeSlider extends CardSlider {
     _init(preview, set, knob = false) {
         super._init(0);
         this.x_expand = true;
-        this._dragging = false;
         this._knob = knob;
         // GNOME 46 sliders don't track hover.
         if (knob)
             this.track_hover = true;
-        this.connect('notify::value', () => {
-            if (this._dragging)
-                preview(this.value);
-        });
-        this.connect('drag-begin', () => {
-            this._dragging = true;
-        });
-        this.connect('drag-end', () => {
-            this._dragging = false;
-            set(this.value);
-            this.queue_repaint();
-        });
+        this._follow(() => preview(this.value), () => set(this.value));
+        this.connect('drag-end', () => this.queue_repaint());
     }
 
     showLevel(level) {
-        if (!this._dragging)
-            this.value = level;
+        this._show(level);
     }
 
     vfunc_repaint() {

@@ -148,6 +148,9 @@ const SLIDER_SETTLE = 700;
 
 export class SpecCard {
     _fillCard(device, services, values, eventKeys = []) {
+        if (this._hero && this._card === device && this._held())
+            return;
+        const focus = this._focusPath();
         const home = device.source;
         this._clear();
         this._addHero(device, services, values);
@@ -232,6 +235,7 @@ export class SpecCard {
 
         if (this._body.get_n_children() === 0)
             this._message(device.online ? _('Online, with nothing more to show.') : _('Offline.'));
+        this._refocus(focus);
     }
 
     _addDeviceInfo(device, shown = new Set()) {
@@ -732,6 +736,7 @@ export class SpecCard {
                 GLib.source_remove(timer);
             timer = 0;
         };
+        this._trackDrags(slider);
         slider.connect('drag-begin', () => {
             dragging = true;
             settle();

@@ -243,16 +243,26 @@ export class Alerts {
         last?.destroy();
     }
 
+    // The app went away: a listener from the new one. Notifications stay, alarms among them.
+    restart() {
+        this._dropListener();
+        this.start();
+    }
+
     stop() {
         this._stopped = true;
         for (const did of [...this._openTimers.keys()])
             this._stopTimer(did);
+        this._dropListener();
+        this._source?.destroy();
+        this._source = null;
+    }
+
+    _dropListener() {
         if (this._listener) {
             this._listener.stop().catch(e => console.debug(`nook: gateway: ${e.message}`));
             this._app.release(this._listener);
         }
         this._listener = null;
-        this._source?.destroy();
-        this._source = null;
     }
 }

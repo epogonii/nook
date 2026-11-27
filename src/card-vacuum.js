@@ -528,7 +528,8 @@ export class VacuumCard {
         const device = this._device;
         const cached = maps.get(device.did);
         const fresh = view.working && !view.live ? MAP_FRESH_WORKING * 1000 : MAP_FRESH;
-        if (this._mapLoading || Date.now() - (cached?.at ?? this._mapTried) <= fresh)
+        // A try that failed counts too, or an old map would be asked for again on every sync.
+        if (this._mapLoading || Date.now() - Math.max(cached?.at ?? 0, this._mapTried) <= fresh)
             return;
         this._mapLoading = true;
         this._mapTried = Date.now();

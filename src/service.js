@@ -14,6 +14,8 @@ Gio._promisify(Gio.Subprocess.prototype, 'wait_async');
 
 // An import or a login changes several keys at once.
 const REBUILD_DELAY = 300;
+// ms for a menu rebuilt in the shell to attach again before its settings go.
+const UI_KEPT = 3000;
 
 class BridgeError extends Error {
     constructor(message, code) {
@@ -66,6 +68,7 @@ export class Service {
         this.menu.send = values => this._emit('UiChanged', '(a{sv})', [values]);
         this._uiOwner = null;
         this._uiWatch = 0;
+        this._uiLeave = 0;
         this._changed = settings.connect('changed', (_settings, key) => {
             if (DEVICE_KEYS.includes(key) && !this._homes.keeping)
                 this._rebuildSoon(key);
@@ -125,8 +128,25 @@ export class Service {
         for (const feed of client.feeds)
             this._closeFeed(feed);
         this._application.release();
+        // As the extension's disable() leaves, its settings go with it; a menu rebuilt attaches
+        // again at once.
+        if (sender === this._uiOwner && !this._uiLeave) {
+            this._uiLeave = GLib.timeout_add(GLib.PRIORITY_DEFAULT, UI_KEPT, () => {
+                this._uiLeave = 0;
+                if (!this._clients.has(sender))
+                    this._uiGone(sender);
+                return GLib.SOURCE_REMOVE;
+            });
+        }
         if (!this._attached())
             this._closeHomes();
+    }
+
+    // Detached and holding nothing, a client lets go of the app.
+    _dropIfDone(sender) {
+        const client = this._clients.get(sender);
+        if (client && !client.attached && client.remotes.size === 0 && client.feeds.size === 0)
+            this._drop(sender);
     }
 
     _attached() {
@@ -355,6 +375,9 @@ export class Service {
             this._flushAll();
             invocation.return_value(new GLib.Variant('(us)',
                 [API_VERSION, JSON.stringify({homes: ids.map(id => this._full(id))})]));
+            // The settings left with a client that let go of everything; back, it sends them again.
+            if (!this._uiOwner)
+                this.wantUi();
         } catch (e) {
             this._fail(invocation, e);
         }
@@ -446,6 +469,8 @@ export class Service {
     }
 
     async CallAsync([id, method, args, token], invocation) {
+        // Per client: tokens are only unique within one.
+        const key = `${invocation.get_sender()} ${token}`;
         let cancellable = null;
         try {
             const client = this._known(invocation);
@@ -459,7 +484,7 @@ export class Service {
                 cancellable: () => {
                     if (!cancellable && token) {
                         cancellable = new Gio.Cancellable();
-                        this._cancellables.set(token, cancellable);
+                        this._cancellables.set(key, cancellable);
                     }
                     return cancellable;
                 },
@@ -477,18 +502,22 @@ export class Service {
                 result = await entry.object[method](...decoded);
             }
             this._flushAll();
-            invocation.return_value(new GLib.Variant('(s)', [JSON.stringify(encode(result, this._hooks(client)))]));
+            // The window reads by itself only each minute.
+            this._window?.onEvent(id, method);
+            // A client gone meanwhile could never release what it gets.
+            const owner = this._clients.get(invocation.get_sender()) === client ? client : null;
+            invocation.return_value(new GLib.Variant('(s)', [JSON.stringify(encode(result, this._hooks(owner)))]));
         } catch (e) {
             this._flushAll();
             this._fail(invocation, e);
         } finally {
-            if (token)
-                this._cancellables.delete(token);
+            if (cancellable && this._cancellables.get(key) === cancellable)
+                this._cancellables.delete(key);
         }
     }
 
     CancelAsync([token], invocation) {
-        this._cancellables.get(token)?.cancel();
+        this._cancellables.get(`${invocation.get_sender()} ${token}`)?.cancel();
         invocation.return_value(null);
     }
 
@@ -537,6 +566,11 @@ export class Service {
             default:
                 throw new BridgeError(`Can't open ${kind}`, 'refused');
             }
+            // Left while it opened: nothing would release it.
+            if (this._clients.get(invocation.get_sender()) !== client) {
+                object.abort?.();
+                throw new BridgeError('Attach first', 'detached');
+            }
             this._register(id, kind, object, client);
             client.remotes.add(id);
             const entry = this._objects.get(id);
@@ -561,9 +595,11 @@ export class Service {
     }
 
     ReleaseAsync([id], invocation) {
+        const sender = invocation.get_sender();
         const entry = this._objects.get(id);
-        if (entry?.owner === this._clients.get(invocation.get_sender()))
+        if (entry?.owner === this._clients.get(sender))
             this._release(id);
+        this._dropIfDone(sender);
         invocation.return_value(null);
     }
 
@@ -573,6 +609,11 @@ export class Service {
             const client = this._known(invocation);
             const {home, device} = this._homeDevice('tapo', did);
             const process = await home.startFeed(device);
+            // Left while it started: nothing would close it.
+            if (this._clients.get(invocation.get_sender()) !== client) {
+                process.force_exit();
+                throw new BridgeError('Attach first', 'detached');
+            }
             const feed = `f${++this._next}`;
             const pipe = process.get_stdout_pipe();
             if (!(pipe instanceof GioUnix.InputStream))
@@ -590,6 +631,8 @@ export class Service {
                 this._emit('FeedEnded', '(si)', [feed, status]);
             }).catch(logError);
             invocation.return_value_with_unix_fd_list(new GLib.Variant('(hs)', [0, feed]), fds);
+            // The list's copy, closed once sent: feed.js must see no reader left when the caller goes.
+            this._connection.flush(null, () => fds.steal_fds().forEach(fd => GLib.close(fd)));
         } catch (e) {
             this._fail(invocation, e);
         }
@@ -605,8 +648,10 @@ export class Service {
     }
 
     CloseFeedAsync([feed], invocation) {
-        if (this._feeds.get(feed)?.client === this._clients.get(invocation.get_sender()))
+        const sender = invocation.get_sender();
+        if (this._feeds.get(feed)?.client === this._clients.get(sender))
             this._closeFeed(feed);
+        this._dropIfDone(sender);
         invocation.return_value(null);
     }
 
@@ -631,18 +676,37 @@ export class Service {
             this._uiWatch = Gio.bus_watch_name_on_connection(this._connection, sender,
                 Gio.BusNameWatcherFlags.NONE, null, () => this._uiGone(sender));
         }
-        this.menu.update(values);
+        // Names and icons are this window's. A full set (with $apps) brings the extension's copy,
+        // maybe from before changes made here: until the handover it adds what this window lacks,
+        // then nothing, and this window's goes back to it. A single change is the extension's own.
+        const behind = {};
         for (const key of ['names', 'icons']) {
-            const value = values[key];
-            if (value?.get_type_string() === 'a{ss}' && !value.equal(this._settings.get_value(key)))
+            const theirs = values[key];
+            if (theirs?.get_type_string() !== 'a{ss}')
+                continue;
+            const own = this._settings.get_value(key);
+            let value = theirs;
+            if ('$apps' in values) {
+                const taken = this._settings.get_boolean('imported') ? {} : theirs.deepUnpack();
+                value = values[key] = new GLib.Variant('a{ss}', {...taken, ...own.deepUnpack()});
+                if (!value.equal(theirs))
+                    behind[key] = value;
+            }
+            if (!value.equal(own))
                 this._settings.set_value(key, value);
         }
+        this.menu.update(values);
+        if (Object.keys(behind).length > 0)
+            this.menu.send(behind);
         invocation.return_value(null);
     }
 
     _uiGone(sender) {
         if (!sender || sender !== this._uiOwner)
             return;
+        if (this._uiLeave)
+            GLib.source_remove(this._uiLeave);
+        this._uiLeave = 0;
         Gio.bus_unwatch_name(this._uiWatch);
         this._uiWatch = 0;
         this._uiOwner = null;

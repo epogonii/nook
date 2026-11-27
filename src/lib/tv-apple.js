@@ -66,7 +66,17 @@ class Link {
         const cancellable = new Gio.Cancellable();
         const connection = await client.connect_async(Gio.NetworkAddress.new(host, port), cancellable);
         // Only connecting times out; events can be minutes apart.
-        connection.get_socket().set_timeout(0);
+        const socket = connection.get_socket();
+        socket.set_timeout(0);
+        // So TCP probes it instead: after 15 s of quiet, 3 probes 5 s apart (Linux
+        // TCP_KEEPIDLE, TCP_KEEPINTVL, TCP_KEEPCNT). An Apple TV gone without a word
+        // would otherwise stay on until a command fails.
+        try {
+            socket.set_keepalive(true);
+            socket.set_option(6, 4, 15);
+            socket.set_option(6, 5, 5);
+            socket.set_option(6, 6, 3);
+        } catch {}
         return new Link(connection, cancellable);
     }
 
@@ -307,33 +317,41 @@ export default class AppleTv {
             }
         };
         link.state = state;
-        const id = fromHex(this._credentials.clientId);
-        await this._request(link, '_systemInfo', {
-            _bf: 0,
-            _cf: 512,
-            _clFl: 128,
-            _i: toHex(id.subarray(0, 6)),
-            _idsID: id,
-            _pubID: toHex(id.subarray(6, 12)).replace(/(..)(?!$)/g, '$1:').toUpperCase(),
-            _sf: 256,
-            _sv: '170.18',
-            model: 'iPhone10,6',
-            name: 'Nook',
-        });
-        await this._request(link, '_touchStart', {_height: 1000, _tFl: 0, _width: 1000}).catch(() => {});
-        await this._request(link, '_sessionStart', {
-            _srvT: 'com.apple.tvremoteservices', _sid: GLib.random_int_range(0, 0x7fffffff),
-        });
-        // tvOS answers FetchAttentionState only once a TV remote session is open.
-        await this._request(link, 'TVRCSessionStart', {ProtocolVersionKey: '1.2'}).catch(() => {});
-        this._event(link, '_interest', {_regEvents: ['_iMC', 'SystemStatus', 'TVSystemStatus']});
+        // A failing request, or close() meanwhile, must not leave the verified link open.
         try {
-            const {state: attention} = await this._request(link, 'FetchAttentionState');
-            if (typeof attention === 'number')
-                state.asleep = attention === ASLEEP;
+            const id = fromHex(this._credentials.clientId);
+            await this._request(link, '_systemInfo', {
+                _bf: 0,
+                _cf: 512,
+                _clFl: 128,
+                _i: toHex(id.subarray(0, 6)),
+                _idsID: id,
+                _pubID: toHex(id.subarray(6, 12)).replace(/(..)(?!$)/g, '$1:').toUpperCase(),
+                _sf: 256,
+                _sv: '170.18',
+                model: 'iPhone10,6',
+                name: 'Nook',
+            });
+            await this._request(link, '_touchStart', {_height: 1000, _tFl: 0, _width: 1000}).catch(() => {});
+            await this._request(link, '_sessionStart', {
+                _srvT: 'com.apple.tvremoteservices', _sid: GLib.random_int_range(0, 0x7fffffff),
+            });
+            // tvOS answers FetchAttentionState only once a TV remote session is open.
+            await this._request(link, 'TVRCSessionStart', {ProtocolVersionKey: '1.2'}).catch(() => {});
+            this._event(link, '_interest', {_regEvents: ['_iMC', 'SystemStatus', 'TVSystemStatus']});
+            try {
+                const {state: attention} = await this._request(link, 'FetchAttentionState');
+                if (typeof attention === 'number')
+                    state.asleep = attention === ASLEEP;
+            } catch (e) {
+                if (!(e instanceof TvError))
+                    throw e;
+            }
+            if (this._closed)
+                throw new TvError('Closed', 'closed');
         } catch (e) {
-            if (!(e instanceof TvError))
-                throw e;
+            link.close();
+            throw e;
         }
         link.ready = true;
         this._link = link;
@@ -346,7 +364,8 @@ export default class AppleTv {
     }
 
     // MRP through AirPlay names the app playing and what it plays. Without it, or until
-    // it is up, the Apple TV is just on or off.
+    // it is up, the Apple TV is just on or off. One that closed or never came up is
+    // started again by the next read of an awake Apple TV.
     _startRemote() {
         if (!this._airplay || this._remote || this._closed)
             return;
@@ -361,6 +380,8 @@ export default class AppleTv {
             this.onUpdate?.();
         };
         remote.onClose = error => {
+            if (this._remote === remote)
+                this._remote = null;
             if (error && !this._closed)
                 console.debug(`nook: apple tv: remote control channel: ${error.message}`);
         };

@@ -243,11 +243,11 @@ class Tile extends St.Button {
             ? Glyphs.kindOfProperty(extra.name, deviceType(device), device.model)
             : Glyphs.kindOf(deviceType(device), device.primary.props[0]?.service, device.model);
         const chosen = !extra && Glyphs.CHOICES.includes(icon);
-        const picture = !extra && icon.startsWith('/') ? Gio.File.new_for_path(icon) : null;
-        if (picture?.query_exists(null)) {
+        // Unchecked: a stat would be sync IO in the shell. A missing file leaves the bubble empty.
+        if (!extra && icon.startsWith('/')) {
             this._glyph = new St.Icon({
                 style_class: 'nook-glyph',
-                gicon: new Gio.FileIcon({file: picture}),
+                gicon: new Gio.FileIcon({file: Gio.File.new_for_path(icon)}),
                 icon_size: 16,
                 x_align: Clutter.ActorAlign.CENTER,
                 y_align: Clutter.ActorAlign.CENTER,

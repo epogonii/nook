@@ -19,6 +19,8 @@ Gio._promisify(Gio.Subprocess.prototype, 'communicate_utf8_async');
 
 const REMOTE_PORT = 6466;
 const PAIRING_PORT = 6467;
+// The TV pings every 5 seconds; three missed and it is gone.
+const SILENT_LIMIT = 16000;
 
 // Android KeyEvent codes.
 const KEYS = {
@@ -116,6 +118,13 @@ async function makeCertificate(name) {
     return pem;
 }
 
+// A refused certificate comes as a TLS alert. A connection only cut (EOF, or no TLS when
+// dropped mid-handshake) says nothing about the pairing.
+function refusal(e) {
+    return e instanceof GLib.Error && e.domain === Gio.tls_error_quark() &&
+        !e.matches(Gio.TlsError, Gio.TlsError.EOF) && !e.matches(Gio.TlsError, Gio.TlsError.NOT_TLS);
+}
+
 // One TLS connection carrying length-prefixed messages; next() waits for a matching one.
 class Link {
     static async open(host, port, pem) {
@@ -143,9 +152,30 @@ class Link {
         this._buffer = new Uint8Array(0);
         this._waiting = [];
         this._writing = Promise.resolve();
+        this._quiet = 0;
+        this._silence = 0;
         this.closed = false;
         this.onMessage = null;
         this._read().catch(e => this._end(e));
+    }
+
+    // Ends the link after ms with nothing either way: a TV gone without a word (power cut,
+    // Wi-Fi lost) sends no FIN, and the link would show its last state for good.
+    expire(ms) {
+        this._quiet = ms;
+        this._touch();
+    }
+
+    _touch() {
+        if (!this._quiet || this.closed)
+            return;
+        if (this._silence)
+            GLib.source_remove(this._silence);
+        this._silence = GLib.timeout_add(GLib.PRIORITY_DEFAULT, this._quiet, () => {
+            this._silence = 0;
+            this._end(new TvError('The TV did not answer', 'timeout'));
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     async _read() {
@@ -154,6 +184,7 @@ class Link {
             const bytes = await input.read_bytes_async(16384, GLib.PRIORITY_DEFAULT, this._cancellable);
             if (bytes.get_size() === 0)
                 throw new TvError('The TV closed the connection', 'closed');
+            this._touch();
             this._buffer = concat([this._buffer, bytes.toArray()]);
             for (;;) {
                 const length = readVarint(this._buffer, 0);
@@ -181,9 +212,12 @@ class Link {
             return;
         this.closed = true;
         this._cancellable.cancel();
+        if (this._silence)
+            GLib.source_remove(this._silence);
+        this._silence = 0;
         // With TLS 1.3 a refused client certificate only shows on the first read.
-        const tls = error instanceof GLib.Error && error.domain === Gio.tls_error_quark();
-        const reason = error instanceof TvError ? error : new TvError(error.message ?? 'Closed', tls ? 'tls' : 'closed');
+        const reason = error instanceof TvError ? error
+            : new TvError(error.message ?? 'Closed', refusal(error) ? 'tls' : 'closed');
         for (const waiter of this._waiting.splice(0)) {
             GLib.source_remove(waiter.timer);
             waiter.reject(reason);
@@ -197,6 +231,8 @@ class Link {
         const body = encode(fields);
         const data = concat([Uint8Array.from(varint(body.length)), body]);
         const output = this._connection.output_stream;
+        // While commands come, the TV skips its pings.
+        this._touch();
         this._writing = this._writing.then(async () => {
             for (let at = 0; at < data.length;) {
                 at += await output.write_bytes_async(new GLib.Bytes(data.subarray(at)), GLib.PRIORITY_DEFAULT,
@@ -262,7 +298,7 @@ export default class AndroidTv {
             return await this._handshake();
         } catch (e) {
             // A TLS refusal means the TV no longer knows this certificate (reset, unpaired).
-            if (e.code === 'tls' || (e instanceof GLib.Error && e.domain === Gio.tls_error_quark())) {
+            if (e.code === 'tls' || refusal(e)) {
                 this.refused = true;
                 this._pem = null;
                 throw new TvError('The TV no longer knows Nook', 'unpaired');
@@ -279,17 +315,25 @@ export default class AndroidTv {
             link.close();
             throw new TvError('Closed', 'closed');
         }
+        link.expire(SILENT_LIMIT);
         const state = {started: null, app: null, label: '', volume: null, max: 0, muted: null};
         let features = FEATURES;
+        // Configure, set_active and pings only want an answer; the rest is state.
         link.onMessage = fields => {
             if (fields.has(1)) {
                 features = FEATURES & number(message(fields, 1), 1);
                 link.send([[1, [[1, features], [2, [[3, 1], [4, '1'], [5, 'atvremote'], [6, '1.0.0']]]]]]);
-            } else if (fields.has(2)) {
+                return;
+            }
+            if (fields.has(2)) {
                 link.send([[2, [[1, features]]]]);
-            } else if (fields.has(8)) {
+                return;
+            }
+            if (fields.has(8)) {
                 link.send([[9, [[1, number(message(fields, 8), 1)]]]]);
-            } else if (fields.has(40)) {
+                return;
+            }
+            if (fields.has(40)) {
                 state.started = number(message(fields, 40), 1) === 1;
             } else if (fields.has(20)) {
                 const app = message(message(fields, 20), 1);
@@ -316,6 +360,11 @@ export default class AndroidTv {
         for (const field of [20, 50]) {
             if (!link.closed && (field === 20 ? state.app : state.volume) === null)
                 await link.next(fields => fields.has(field), 600).catch(() => {});
+        }
+        // close() during the waits: kept, the link would answer the TV's pings for good.
+        if (this._closed) {
+            link.close();
+            throw new TvError('Closed', 'closed');
         }
         link.state = state;
         link.ready = true;

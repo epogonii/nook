@@ -537,12 +537,16 @@ export const HomePage = GObject.registerClass({
         }
         if (!home || !this._timer)
             return;
+        // Each return from a minimized window comes here too: only a home new to the page, or
+        // just loaded, is laid out anew.
+        const shown = this._sources.includes(home) && home.devices.length > 0;
         if (home.devices.length === 0) {
             await home.load();
             if (home.homes.length === 0 && home.devices.length > 0)
                 await home.discover();
         }
-        this._collect();
+        if (!shown)
+            this._collect();
         if (this._timer)
             this._listen(home);
         await home.readAll().catch(e => console.debug(`nook: Mi Home: ${e.message}`));
@@ -922,7 +926,7 @@ export const HomePage = GObject.registerClass({
     _tile(device, names, icons) {
         const tile = new Tile(device, names[device.did] || device.name, lookOf(device, icons));
         tile.setWidth((TILE_WIDTHS[this._settings.get_string('tile-size')] ?? TILE_WIDTHS.medium)[0]);
-        tile.connect('toggle', () => this._toggle(device).catch(logError));
+        tile.connect('toggle', (_tile, on) => this._toggle(device, on).catch(logError));
         tile.connect('open', () => this.emit('open-device', device));
         tile.connect('menu', (_tile, x, y) => this._popup(tile, x, y));
         return tile;
@@ -956,11 +960,12 @@ export const HomePage = GObject.registerClass({
         this.devicePage?.sync();
     }
 
-    async _toggle(device) {
+    // on: where the tile's switch was flipped to. The tile can lag the device, switched
+    // meanwhile from the top bar, and the switch is what the user meant.
+    async _toggle(device, on = !isOn(device)) {
         if (!switchable(device) && !powered(device))
             return;
         const {values, state} = device;
-        const on = !isOn(device);
         // Shown at once; the unit's answer or the next read corrects it.
         if (device.primary.kind === 'switch')
             device.values = [on, ...values?.slice(1) ?? []];

@@ -9,7 +9,7 @@ import {gettext as _} from 'gettext';
 
 import {survey} from '../lib/finder.js';
 import * as Secrets from '../lib/secrets.js';
-import {BRANDS, TvError, keepSecret, parseTvs, secretService} from '../lib/tv-home.js';
+import {BRANDS, TvError, keepSecret, paired, parseTvs, secretService} from '../lib/tv-home.js';
 import {dropTv} from '../remove.js';
 import {deviceCount, setGroupIcon, setSearching, setSkipped, skippedIn} from './common.js';
 import {FoldGroup} from './fold.js';
@@ -219,6 +219,7 @@ class TvsGroup extends FoldGroup {
                 this._toast(_('The pairing could not be saved in the keyring: %s').format(e.message));
                 return;
             }
+            paired(tv.id);
             this._toast(_('Paired with the %s TV.').format(title));
             await this._fill();
         } catch (e) {

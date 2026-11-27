@@ -331,7 +331,9 @@ export class HassHome extends SpecHome {
     _connect() {
         if (this._refused)
             return Promise.reject(new SpecError('Home Assistant refused the access token', 'unauthorized'));
-        this._connecting ??= (async () => {
+        if (this._connecting)
+            return this._connecting;
+        const connecting = (async () => {
             const saved = await Secrets.lookup(SECRET);
             let account;
             try {
@@ -370,7 +372,9 @@ export class HassHome extends SpecHome {
             this._open = true;
             return client;
         })().catch(e => {
-            this._connecting = null;
+            // A newer attempt may have taken over since onClose let go of this one.
+            if (this._connecting === connecting)
+                this._connecting = null;
             if (e.code === 'unauthorized') {
                 this._refused = true;
                 this._expired();
@@ -379,7 +383,8 @@ export class HassHome extends SpecHome {
             }
             throw e;
         });
-        return this._connecting;
+        this._connecting = connecting;
+        return connecting;
     }
 
     _heard(event) {

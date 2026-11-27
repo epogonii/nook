@@ -17,6 +17,7 @@ import {CastError} from './lib/cast-home.js';
 import {MODES} from './lib/climate.js';
 import {newSession, send} from './lib/net.js';
 import {modeText, numberFormat} from './text.js';
+import {followSight, inSight} from './widgets.js';
 
 // Covers by address, the last few. The speaker's app names one; the app's own server has it.
 const COVERS_KEPT = 8;
@@ -41,9 +42,12 @@ async function coverOf(url) {
             }
         }
     }
-    covers.set(url, texture);
-    if (covers.size > COVERS_KEPT)
-        covers.delete(covers.keys().next().value);
+    // A failed answer isn't kept: the next card asks again.
+    if (texture) {
+        covers.set(url, texture);
+        if (covers.size > COVERS_KEPT)
+            covers.delete(covers.keys().next().value);
+    }
     return texture;
 }
 
@@ -135,8 +139,7 @@ class PlayerCard extends Gtk.Box {
         }));
         this.append(text);
 
-        this.connect('map', () => this._runClock());
-        this.connect('unmap', () => this._runClock());
+        this._unfollow = followSight(this, () => this._runClock());
         this.sync();
     }
 
@@ -163,6 +166,8 @@ class PlayerCard extends Gtk.Box {
     forget() {
         this._gone = true;
         this._runClock();
+        this._unfollow?.();
+        this._unfollow = null;
     }
 
     _showTime() {
@@ -186,7 +191,7 @@ class PlayerCard extends Gtk.Box {
     // Cast reports the position only on status changes; advance it here.
     _runClock() {
         const media = this.device.state?.media;
-        const wanted = !this._gone && this.get_mapped() && media?.state === 'PLAYING' && media.duration > 0;
+        const wanted = !this._gone && inSight(this) && media?.state === 'PLAYING' && media.duration > 0;
         if (wanted && !this._tick) {
             this._tick = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
                 this._showTime();

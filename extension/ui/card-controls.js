@@ -85,18 +85,20 @@ export class ControlsCard {
         const timer = find(['off-delay-time'], p => NUMBER_FORMATS.includes(p.format) && p.range);
         if (timer) {
             covered.add(timer.key);
-            const hours = timer.prop.unit === 'hours';
+            // Seconds per unit; without one, minutes.
+            const unit = {seconds: 1, minutes: 60, hours: 3600}[timer.prop.unit] ?? 60;
             const max = timer.prop.range[1];
             const span = minutes => (minutes < 60
                 ? _('%s min').replace('%s', minutes)
                 : _('%s h').replace('%s', numberFormat.format(Math.round(minutes / 6) / 10)));
             const choices = [[0, _('Off'), 'clock']];
             for (const minutes of [30, 60, 120, 240, 480]) {
-                const value = hours ? minutes / 60 : minutes;
+                const value = minutes * 60 / unit;
                 if (Number.isInteger(value) && value <= max)
                     choices.push([value, span(minutes), 'clock']);
             }
-            const minutes = hours ? timer.value * 60 : timer.value;
+            // A countdown in seconds shows the minute it is in.
+            const minutes = Math.ceil(timer.value * unit / 60);
             tiles.push({
                 title: _('Timer'),
                 glyph: 'clock',
