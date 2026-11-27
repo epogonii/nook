@@ -57,7 +57,13 @@ class Application extends Adw.Application {
         show.connect('activate', (_action, target) => this._window().showPage(target.unpack()));
         this.add_action(show);
         const quit = new Gio.SimpleAction({name: 'quit'});
-        quit.connect('activate', () => this.active_window?.close());
+        // With no window it comes from the shell's Background Apps close button.
+        quit.connect('activate', () => {
+            if (this.active_window)
+                this.active_window.close();
+            else
+                this.quit();
+        });
         this.add_action(quit);
         const about = new Gio.SimpleAction({name: 'about'});
         about.connect('activate', () => aboutDialog(VERSION).present(this._window()));
