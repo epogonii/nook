@@ -15,6 +15,10 @@ import {ERRORS} from './errors.js';
 
 // Wrapped by hand, not with Gio._promisify(): the shell promisifies these for its own
 // use, and re-patching them would change them shell-wide.
+// Quit from Background Apps: calls don't start the app again until the menu opens or its
+// window comes up. Kept across disable(): a lock rebuilds the menu.
+let quit = false;
+
 function busCall(bus, ...args) {
     return new Promise((resolve, reject) => {
         bus.call(...args, (_bus, result) => {
@@ -102,6 +106,8 @@ export class App {
         this.onUi = null;
         this.onUiWanted = null;
         this.onAppeared = null;
+        this.onQuit = null;
+        this.onWake = null;
         this._signals = [
             this._subscribe('Changed', ([id, patch]) => this._changed(id, patch)),
             this._subscribe('Event', ([id, name, args]) => this._event(id, name, args)),
@@ -109,6 +115,9 @@ export class App {
             this._subscribe('Reloaded', () => this.onReloaded?.()),
             this._subscribe('UiChanged', ([values]) => this.onUi?.(values)),
             this._subscribe('UiWanted', () => this.onUiWanted?.()),
+            this._subscribe('Quitting', () => {
+                quit = true;
+            }),
         ];
         this._owned = false;
         this._watch = Gio.bus_watch_name_on_connection(this._bus, BUS_NAME, Gio.BusNameWatcherFlags.NONE,
@@ -119,14 +128,17 @@ export class App {
                 // Stopped or crashed in use: every handle is dead.
                 const lost = this._owned && this._targets.size > 0;
                 this._owned = false;
-                if (!lost)
-                    return;
-                this._targets.clear();
-                for (const [feed, onEnded] of this._feeds) {
-                    this._feeds.delete(feed);
-                    onEnded?.(-1);
+                if (lost) {
+                    this._targets.clear();
+                    for (const [feed, onEnded] of this._feeds) {
+                        this._feeds.delete(feed);
+                        onEnded?.(-1);
+                    }
                 }
-                this.onLost?.();
+                if (quit)
+                    this.onQuit?.();
+                else if (lost)
+                    this.onLost?.();
             });
     }
 
@@ -156,6 +168,23 @@ export class App {
         this._void('Detach', null);
     }
 
+    get quit() {
+        return quit;
+    }
+
+    // The menu opened or the window came up: calls start the app again.
+    wake() {
+        if (!quit)
+            return;
+        quit = false;
+        this.onWake?.();
+    }
+
+    // Quit, a call fails instead of starting the app.
+    get _flags() {
+        return quit ? Gio.DBusCallFlags.NO_AUTO_START : Gio.DBusCallFlags.NONE;
+    }
+
     async installed() {
         const [names] = (await busCall(this._bus, 'org.freedesktop.DBus', '/org/freedesktop/DBus',
             'org.freedesktop.DBus', 'ListActivatableNames', null, new GLib.VariantType('(as)'),
@@ -165,7 +194,7 @@ export class App {
 
     _call(method, params, type, cancellable = null) {
         return busCall(this._bus, BUS_NAME, OBJECT_PATH, INTERFACE, method, params,
-            type ? new GLib.VariantType(type) : null, Gio.DBusCallFlags.NONE, GLib.MAXINT32, cancellable)
+            type ? new GLib.VariantType(type) : null, this._flags, GLib.MAXINT32, cancellable)
             .then(reply => reply.deepUnpack(), e => {
                 throw this._error(e);
             });
@@ -292,7 +321,7 @@ export class App {
     // onEnded(status) only for an exit the caller didn't ask for.
     async openFeed(did, onEnded) {
         const [reply, fds] = await busCallWithFds(this._bus, BUS_NAME, OBJECT_PATH, INTERFACE, 'OpenFeed',
-            new GLib.Variant('(s)', [did]), new GLib.VariantType('(hs)'), Gio.DBusCallFlags.NONE, GLib.MAXINT32,
+            new GLib.Variant('(s)', [did]), new GLib.VariantType('(hs)'), this._flags, GLib.MAXINT32,
             null, null).catch(e => {
             throw this._error(e);
         });

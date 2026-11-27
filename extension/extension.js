@@ -86,13 +86,21 @@ export default class NookExtension extends Extension {
         this._app.onReloaded = () => this._button?.reload().catch(logError);
         this._restarting = 0;
         this._app.onLost = () => this._restartSoon();
+        this._app.onQuit = () => this._park();
+        this._app.onWake = () => this._woke();
         this._alerts = new Alerts(this._settings, this.path, this._app);
-        this._alerts.start();
+        if (!this._app.quit)
+            this._alerts.start();
         // The settings live here and are set in the app's window, which gets all of them
         // whenever it starts, and each change after that.
         this._app.onUi = values => this._takeUi(values);
         this._app.onUiWanted = () => this._sendUi();
-        this._app.onAppeared = () => this._sendUi();
+        this._app.onAppeared = () => {
+            if (this._app.quit)
+                this._app.wake();
+            else
+                this._sendUi();
+        };
         this._settings.connectObject('changed', (_settings, key) => {
             if (!DEVICE_KEYS.includes(key))
                 this._app.setUi({[key]: this._settings.get_value(key)});
@@ -232,7 +240,7 @@ export default class NookExtension extends Extension {
             GLib.source_remove(this._networking);
         this._networking = GLib.timeout_add(GLib.PRIORITY_DEFAULT, NETWORK_SETTLE, () => {
             this._networking = 0;
-            if (Gio.NetworkMonitor.get_default().network_available) {
+            if (Gio.NetworkMonitor.get_default().network_available && !this._app.quit) {
                 this._alerts.start();
                 this._button?.reconnect();
             }
@@ -250,6 +258,21 @@ export default class NookExtension extends Extension {
             this._button?.reload().catch(logError);
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    // Quit from Background Apps: nothing calls the app until wake().
+    _park() {
+        if (this._restarting)
+            GLib.source_remove(this._restarting);
+        this._restarting = 0;
+        this._alerts.pause();
+        this._button?.park();
+    }
+
+    _woke() {
+        this._sendUi();
+        this._alerts.restart();
+        this._button?.reload().catch(logError);
     }
 
     // Stays enabled in unlock-dialog only for gateway leak/smoke alerts while locked;

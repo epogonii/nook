@@ -62,7 +62,7 @@ class Application extends Adw.Application {
             if (this.active_window)
                 this.active_window.close();
             else
-                this.quit();
+                this._quit();
         });
         this.add_action(quit);
         const about = new Gio.SimpleAction({name: 'about'});
@@ -74,6 +74,16 @@ class Application extends Adw.Application {
         this.set_accels_for_action('app.quit', ['<Control>q']);
         this.set_accels_for_action('window.close', ['<Control>w']);
         this.set_accels_for_action('win.add-devices', ['<Control>n']);
+    }
+
+    _quit() {
+        this._service?.quitting();
+        const connection = this.get_dbus_connection();
+        if (!connection) {
+            this.quit();
+            return;
+        }
+        connection.flush(null, () => this.quit());
     }
 
     _window() {

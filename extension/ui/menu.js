@@ -257,6 +257,11 @@ class NookButton extends PanelMenu.Button {
             // Under Quick Settings, hostIn()'s 'show' handler fits the height.
             if (!this._outerMenu)
                 this._fitHeight();
+            // Quit from Background Apps: the reload that wakes the app reads too.
+            if (this._app.quit) {
+                this._app.wake();
+                return;
+            }
             this._startBeacons();
             this._read().catch(logError);
             this._stopCardTimer();
@@ -533,6 +538,15 @@ class NookButton extends PanelMenu.Button {
     }
 
     // Idempotent: disable() calls it, then the destroy handler again.
+    // The app quit: no timer calls it until the menu opens again.
+    park() {
+        this._stopRetry();
+        this._stopReadings();
+        this._stopCardTimer();
+        this._cancellable?.cancel();
+        this._cancellable = null;
+    }
+
     stop() {
         this._drop.stop();
         this._stopRetry();

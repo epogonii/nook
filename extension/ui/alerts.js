@@ -249,6 +249,12 @@ export class Alerts {
         this.start();
     }
 
+    // The app quit: notifications stay, the listener goes.
+    pause() {
+        this._stopped = true;
+        this._dropListener();
+    }
+
     stop() {
         this._stopped = true;
         for (const did of [...this._openTimers.keys()])

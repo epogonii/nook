@@ -100,6 +100,9 @@ export class MenuRead {
         const cancellable = this._cancellable = new Gio.Cancellable();
         this._title.text = _('Nook');
         this._showLoading();
+        // Quit: the next open wakes it and comes back here.
+        if (this._app.quit)
+            return;
 
         const app = this._app;
         let attached;

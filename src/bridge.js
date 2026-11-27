@@ -83,6 +83,7 @@ export const INTERFACE_XML = `<node>
       <arg type="a{sv}" name="values"/>
     </signal>
     <signal name="UiWanted"/>
+    <signal name="Quitting"/>
   </interface>
 </node>`;
 

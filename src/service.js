@@ -98,6 +98,11 @@ export class Service {
         this._exported?.emit_signal(name, new GLib.Variant(signature, values));
     }
 
+    // Quit on purpose: told first, so clients don't take it for a crash and start it again.
+    quitting() {
+        this._emit('Quitting', '()', []);
+    }
+
     _fail(invocation, e) {
         if (!(e instanceof BridgeError))
             console.debug(`nook: ${e.message}`);
